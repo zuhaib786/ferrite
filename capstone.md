@@ -28,7 +28,7 @@ Each has a recommendation. Decide by the point named.
 | Error type | hand-written enum, or `Box<dyn Error>` | Hand-written: `Io`, `Corruption`, `Poisoned` (any write after a failed sync). | C1 |
 | Sprint format | spec and failing tests first, or lesson, build, review | Spec and failing tests first, as in the OAuth exercises: Claude drafts them, you review, then you implement. | before C1 |
 | C5 axis | throughput, crash hardening, or range queries | Range queries: the wiring needs prefix scans anyway. | end of C4 |
-| License | MIT, Apache-2.0, both, other | Pick one before the repo goes public; without one, nobody may legally reuse the code. | before publishing |
+| License | MIT, Apache-2.0, both, other | **Decided 12 Dec:** both, at the user's option (`MIT OR Apache-2.0`), the usual pair for Rust crates. | done |
 
 ---
 
