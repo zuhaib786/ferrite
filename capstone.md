@@ -68,15 +68,24 @@ These hold in every sprint.
 
 ## The `Storage` trait
 
-All engine I/O goes through one trait from the first commit, so the simulator drops in at C4 without a rewrite. The engine never touches `std::fs` directly. The operations (signatures are C1's job):
+All engine I/O goes through one trait from the first commit, so the simulator drops in at C4 without a rewrite. The engine never touches `std::fs` directly. Settled in C1-1 (9 Dec); the reasons for each choice are in [exercises/c1-1.md](exercises/c1-1.md):
 
-```
-trait Storage {
-    open, create, close,
-    read_at, write, size, truncate, sync,
-    rename, remove,
-    list_dir, sync_dir,
-    lock,            // exclusive LOCK file, held until close
+```rust
+pub trait Storage {
+    type File;
+
+    fn create(&mut self, name: &str) -> io::Result<Self::File>;
+    fn open(&mut self, name: &str) -> io::Result<Self::File>;
+    fn read_at(&self, file: &Self::File, offset: u64, buf: &mut [u8]) -> io::Result<()>;
+    fn append(&mut self, file: &mut Self::File, data: &[u8]) -> io::Result<()>;
+    fn size(&self, file: &Self::File) -> io::Result<u64>;
+    fn truncate(&mut self, file: &mut Self::File, len: u64) -> io::Result<()>;
+    fn sync(&mut self, file: &Self::File) -> io::Result<()>;
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
+    fn remove(&mut self, name: &str) -> io::Result<()>;
+    fn list(&self) -> io::Result<Vec<String>>;
+    fn sync_dir(&mut self) -> io::Result<()>;
+    fn lock(&mut self) -> io::Result<()>; // held until the Storage is dropped
 }
 ```
 
@@ -88,16 +97,16 @@ C1 ships `RealStorage` over `std::fs`. C4 adds `SimulatedStorage`.
 
 | Operation | std | Note |
 |---|---|---|
-| `create` | `OpenOptions::new().write(true).create_new(true)` | Never `File::create`: it truncates an existing file. |
+| `create` | `OpenOptions` with `create_new(true)` | Never `File::create`: it truncates an existing file. |
 | `read_at` | `std::os::unix::fs::FileExt::read_exact_at` | Positional, no shared cursor. |
-| `write` | `write_all`, or `FileExt::write_all_at` | Never bare `write`: it may write fewer bytes. |
+| `append` | `write_all` on a file opened with `append(true)` | Never bare `write`: it may write fewer bytes. |
 | `size` | `file.metadata()?.len()` | |
 | `truncate` | `File::set_len` | Not durable until the next `sync`. |
 | `sync` | `File::sync_all` | `F_FULLFSYNC` on macOS, `fsync` on Linux. |
 | `sync_dir` | `File::open(dir)?.sync_all()` | Tested on macOS APFS, 2026-12-06: works. |
 | `rename` | `std::fs::rename` | Atomic replace on POSIX; not durable until `sync_dir`. |
 | `remove` | `std::fs::remove_file` | Not durable until `sync_dir`. |
-| `list_dir` | `std::fs::read_dir`, then sort | `read_dir`'s order is unspecified. |
+| `list` | `std::fs::read_dir`, then sort | `read_dir`'s order is unspecified. |
 | `lock` | `File::try_lock` (std since 1.89) | `flock` underneath. Tested on macOS, 2026-12-06: a second handle, even in the same process, gets `WouldBlock`. |
 
 **Written by hand, to keep the std-only rule:**
@@ -301,7 +310,7 @@ The technique comes from FoundationDB and TigerBeetle. It shapes ferrite's testi
 **Rust notes:**
 
 - Write the PRNG by hand.
-- Nothing in the engine or the simulator may iterate a `HashMap`, read a clock, or start a thread; `SimulatedStorage::list_dir` returns sorted names, like the real one.
+- Nothing in the engine or the simulator may iterate a `HashMap`, read a clock, or start a thread; `SimulatedStorage::list` returns sorted names, like the real one.
 - A test can run the same seed twice and compare the two traces to check determinism itself.
 
 **Traps:**

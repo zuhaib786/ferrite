@@ -1,0 +1,11 @@
+[package]
+name = "ferrite"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89" # File::try_lock
+publish = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
