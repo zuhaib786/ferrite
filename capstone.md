@@ -2,7 +2,7 @@
 
 This file is the whole plan: the contract, the design rules, and the sprints. It merges the two Zig-era files from `lzig` (`objective.md`, the spec, and `capstone.md`, the roadmap) into one source of truth. If the code and this file disagree, fix one of them in the same commit.
 
-**Status (2026-12-12):** C1-1 (steps 1–2) done. C1-2 (steps 3–5) specified in [exercises/c1-2.md](exercises/c1-2.md).
+**Status (2026-12-13):** C1-1 (steps 1–2) and C1-2 (steps 3–5) done. C1-3 (steps 6–7) specified in [exercises/c1-3.md](exercises/c1-3.md).
 
 ## Resuming a session
 
@@ -25,7 +25,7 @@ Each has a recommendation. Decide by the point named.
 | `Storage` dispatch | generic `Engine<S: Storage>`, or `Box<dyn Storage>` | Generic. The simulator is just another type, and the trait can have an associated `File` type. | C1 step 1 |
 | When `F_FULLFSYNC` fails | stop, or fall back to plain `fsync` | Stop. std has no fallback, and one would need `libc` and `unsafe`. On a filesystem without `F_FULLFSYNC`, every sync fails and the engine refuses writes, which is honest. | C1 step 1 |
 | Crate layout | one crate, or a workspace | One crate: the library in `src/lib.rs`, a `ferrite` binary for the REPL and `ferrite simulate`, crash tests in `tests/`. | C1 |
-| Error type | hand-written enum, or `Box<dyn Error>` | Hand-written: `Io`, `Header` (C1-1), `Corruption`, `KeyTooLarge` and `ValueTooLarge` (C1-2), `Poisoned` (any write after a failed sync). | C1 |
+| Error type | hand-written enum, or `Box<dyn Error>` | Hand-written: `Io`, `Header` (C1-1), `Corruption`, `KeyTooLarge` and `ValueTooLarge` (C1-2), `OutcomeUnknown` (the write that failed) and `Poisoned` (every write after it) (C1-3). | C1 |
 | Sprint format | spec and failing tests first, or lesson, build, review | Spec and failing tests first, as in the OAuth exercises: Claude drafts them, you review, then you implement. | before C1 |
 | C5 axis | throughput, crash hardening, or range queries | Range queries: the wiring needs prefix scans anyway. | end of C4 |
 | License | MIT, Apache-2.0, both, other | **Decided 12 Dec:** both, at the user's option (`MIT OR Apache-2.0`), the usual pair for Rust crates. | done |
@@ -43,8 +43,13 @@ Read once; re-read at every sprint. Everything below serves it.
 - A crash may discard any data not yet synced.
 - **After `sync` returns success, the bytes written before it are durable.** That single promise is the point of the whole engine.
 - ferrite does **not** survive a disk that lies about `sync`. That needs replication or special hardware, both out of scope.
+- Nor a file system that reports a sync as successful and loses the data later: ext4 with `data=journal`, where a sync succeeds once the data is in the journal, and the later write to its final place can still fail (Rebello et al.).
 
-**A failed `sync` stops the engine.** After a failed sync, the state of everything written since the last good one is unknown. On Linux, the kernel may already have dropped those dirty pages and marked them clean, so a retried `fsync` can succeed without writing them (PostgreSQL's 2018 "fsyncgate"). So ferrite never retries: the operation returns the error, and every later write returns `Poisoned` until `close` and `open`, which runs recovery from what is really on disk. Reads may continue. This also keeps at most one operation ambiguous at any moment, which the torn-tail rule (C1) and the reference model (C4) both rely on.
+**A failed `sync` stops the engine.** After a failed sync, the state of everything written since the last good one is unknown. On Linux, the kernel may already have marked those dirty pages clean, so a retried `fsync` can succeed without writing them (PostgreSQL's 2018 "fsyncgate"). So ferrite never retries. The operation returns `OutcomeUnknown`, the writer truncates the WAL back to where it ended before that operation, and every later write returns `Poisoned` until `close` and `open`. Reads may continue. This also keeps at most one operation ambiguous at any moment, which the torn-tail rule (C1) and the reference model (C4) both rely on.
+
+**Recovery reads through the page cache, not from the disk** (Rebello et al., finding #8). After a failed `fsync`, ext4 and XFS keep the new bytes in the cache, in a page marked clean, so a reopen in the same boot could read a record that was never written and lose it later. The truncate removes those bytes from the cache, and `open` syncs before it returns, so whatever recovery finds is durable. If the truncate fails too, or the process dies before it, that one record can still be found and later lost; closing the gap needs direct I/O. Details in [exercises/c1-3.md](exercises/c1-3.md).
+
+**Three outcomes for a write.** `Ok` means durable. An error decided before the first byte goes out (`KeyTooLarge`, `ValueTooLarge`, `Poisoned`) means never written. `OutcomeUnknown` means either: after the next `open` the operation is wholly present or wholly absent, and recovery's answer sticks, except in the double failure above. FoundationDB's `commit_unknown_result` is the precedent. ferrite doesn't get around the file system's limits: it's robust where it can be, and says plainly where it can't know.
 
 **On macOS, `sync` means `F_FULLFSYNC`.** Plain `fsync` on macOS only hands data to the drive, which may hold it in a volatile cache through a power loss. std's `File::sync_all` already calls `fcntl(fd, F_FULLFSYNC)` on Apple platforms, with no fallback (checked in std's source, 2026-12-06).
 
@@ -172,11 +177,11 @@ A session is one sitting. The budgets come from the Zig plan's day counts. Dates
    - Fragment kind 0 is reserved, so zero padding never parses as a fragment.
 4. **The fragment frame:** `checksum | length | fragment_kind | payload`. The checksum is CRC32C over **length, kind and payload** (everything but itself), so corruption of the frame header is detected. CRC32C, not a cryptographic hash: it has to catch torn writes and bit flips, not an attacker.
 5. **Hard limits.** Define maximum key, value and record sizes. Settled in C1-2: keys up to 4 KiB, values up to 64 KiB. Recovery validates lengths and arithmetic **before allocating or slicing**.
-6. **The WAL writer.** Append-only. `put` returns `Ok` only after the record is synced, and nothing that can fail runs after the sync. A failed sync returns the error and poisons the engine until reopen.
+6. **The WAL writer.** Append-only. `put` returns `Ok` only after the record is synced, and nothing that can fail runs after the sync. A failed append or sync returns `OutcomeUnknown`, truncates the WAL back to where it ended before the operation, and poisons the writer until reopen. Settled in C1-3.
 7. **Recovery with tail repair** (the hard part; not "stop at corruption"):
    - Validate every fragment, reassemble complete logical operations, and track `last_valid_offset`: the end of the last fully valid operation.
-   - A short or torn fragment, or an incomplete fragment chain, in the **final block** is expected after a crash. **Truncate** the WAL back to `last_valid_offset`, then **sync before the first new append**. Otherwise a later power loss can bring back the old torn bytes next to half-written new ones, and a stale `first` fragment can chain with a new `last` into an operation nobody wrote.
-   - Block boundaries let recovery resynchronize and inspect later blocks. Damage is **mid-log corruption, which is fatal** (refuse to open rather than silently drop later records) **only if a complete, valid operation appears after it**. Damage followed only by zeros, junk, or orphan `middle`/`last` fragments is a torn tail: truncate.
+   - A short or torn fragment, or an incomplete fragment chain, in the **final block** is expected after a crash. **Truncate** the WAL back to `last_valid_offset`, then **sync before the first new append**. Otherwise a later power loss can bring back the old torn bytes next to half-written new ones, and a stale `first` fragment can chain with a new `last` into an operation nobody wrote. Settled in C1-3: `open` syncs before it returns, whether or not it cut anything, which also makes a poisoned writer's unsynced truncate durable.
+   - Block boundaries let recovery resynchronize and inspect later blocks. After a fragment error, recovery skips to the next block rather than trusting a length that may be the damaged part (LevelDB's reader does the same), so damage hides the rest of its block. Damage is **mid-log corruption, which is fatal** (refuse to open rather than silently drop later records) **only if a complete, valid operation appears after it**. Damage followed only by zeros, junk, or orphan `middle`/`last` fragments is a torn tail: truncate.
    - Why not "any non-empty later block is fatal": unsynced writes can be reordered, so an operation spanning blocks K and K+1 can lose its block-K part and keep its block-K+1 part after a power loss. That is a legal crash state and must reopen. The relaxed rule is safe because `put` syncs before returning and a failed sync stops all writes, so only the one in-flight operation can be unsynced, and if part of it is missing, it can't also be complete. Bit rot inside the *last* acknowledged operation looks the same as a torn tail and is truncated; silent corruption of synced data is outside the fault model.
 8. **The engine skeleton:** `open / put / get / delete / close` (`get` and `delete` may be stubs until C2). The REPL lives in the `ferrite` binary.
 9. **The crash harness.** A test spawns the `ferrite` binary as a child process (`std::process::Command`). The child puts keys and prints each key once `put` returns. The test kills it with `Child::kill` (SIGKILL on Unix) at a random moment, reopens the directory, and checks that every printed key is present.
@@ -297,6 +302,7 @@ The technique comes from FoundationDB and TigerBeetle. It shapes ferrite's testi
    - Tear writes: keep only the first N bytes.
    - Drop and reorder **unsynced** writes, including keeping block K+1 of an operation while losing block K. Recovery must reopen cleanly.
    - **Fail** a sync with an error. A sync that *returns success* **keeps its data**; reporting success and then discarding makes durability impossible by construction, and the "bug" would be in the simulator.
+   - Fail a sync the way ext4 and XFS do (Rebello et al.): the unsynced bytes stay readable, as if in a page marked clean, until a crash drops them. A reopen before the crash must not turn them into an answer that later changes.
    - Crash at any point between `Storage` calls: at call N, every later call fails, the harness drops the engine, applies a power loss to the unsynced writes, and reopens.
 3. **The reference model** tracks three states per operation: `submitted`, `durable` (its sync succeeded) and `acknowledged` (the caller got `Ok`). A crash can land between durable and acknowledged.
 4. **Assertions after crash and recovery:**
