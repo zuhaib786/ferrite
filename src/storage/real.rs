@@ -85,7 +85,7 @@ impl Storage for RealStorage {
             let name = entry.file_name().into_string().map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "in valid file name found in the directory",
+                    "invalid file name found in the directory",
                 )
             })?;
             files.push(name);

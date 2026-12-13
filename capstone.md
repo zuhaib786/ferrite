@@ -2,7 +2,7 @@
 
 This file is the whole plan: the contract, the design rules, and the sprints. It merges the two Zig-era files from `lzig` (`objective.md`, the spec, and `capstone.md`, the roadmap) into one source of truth. If the code and this file disagree, fix one of them in the same commit.
 
-**Status (2026-12-06):** design only. No code.
+**Status (2026-12-12):** C1-1 (steps 1–2) done. C1-2 (steps 3–5) specified in [exercises/c1-2.md](exercises/c1-2.md).
 
 ## Resuming a session
 
@@ -25,7 +25,7 @@ Each has a recommendation. Decide by the point named.
 | `Storage` dispatch | generic `Engine<S: Storage>`, or `Box<dyn Storage>` | Generic. The simulator is just another type, and the trait can have an associated `File` type. | C1 step 1 |
 | When `F_FULLFSYNC` fails | stop, or fall back to plain `fsync` | Stop. std has no fallback, and one would need `libc` and `unsafe`. On a filesystem without `F_FULLFSYNC`, every sync fails and the engine refuses writes, which is honest. | C1 step 1 |
 | Crate layout | one crate, or a workspace | One crate: the library in `src/lib.rs`, a `ferrite` binary for the REPL and `ferrite simulate`, crash tests in `tests/`. | C1 |
-| Error type | hand-written enum, or `Box<dyn Error>` | Hand-written: `Io`, `Corruption`, `Poisoned` (any write after a failed sync). | C1 |
+| Error type | hand-written enum, or `Box<dyn Error>` | Hand-written: `Io`, `Header` (C1-1), `Corruption`, `KeyTooLarge` and `ValueTooLarge` (C1-2), `Poisoned` (any write after a failed sync). | C1 |
 | Sprint format | spec and failing tests first, or lesson, build, review | Spec and failing tests first, as in the OAuth exercises: Claude drafts them, you review, then you implement. | before C1 |
 | C5 axis | throughput, crash hardening, or range queries | Range queries: the wiring needs prefix scans anyway. | end of C4 |
 | License | MIT, Apache-2.0, both, other | **Decided 12 Dec:** both, at the user's option (`MIT OR Apache-2.0`), the usual pair for Rust crates. | done |
@@ -165,13 +165,13 @@ A session is one sitting. The budgets come from the Zig plan's day counts. Dates
 
 1. **The `Storage` trait and `RealStorage`.** Get a round trip passing first: create, write, sync, read. Add `lock` on a `LOCK` file; `open` fails if another handle holds it.
 2. **File headers.** Every on-disk file starts with `magic + format_version`. An unknown version is rejected, never guessed. After creating a file and syncing its header, sync the directory: a new file's directory entry isn't durable until then, and a power loss could erase the whole WAL, acknowledged writes included.
-3. **WAL framing: LevelDB-style fixed 32 KiB blocks.**
+3. **WAL framing: LevelDB-style fixed 32 KiB blocks.** Settled in C1-2: blocks are counted from the start of the file, so the 6-byte file header is the start of block 0.
    - A logical operation is encoded as `sequence | kind | key_len | value_len | key | value`.
    - It is split into `full / first / middle / last` fragments as needed. **No fragment crosses a block boundary.**
    - If a block has fewer bytes left than a fragment header, they are zero-filled (LevelDB's trailer rule).
    - Fragment kind 0 is reserved, so zero padding never parses as a fragment.
 4. **The fragment frame:** `checksum | length | fragment_kind | payload`. The checksum is CRC32C over **length, kind and payload** (everything but itself), so corruption of the frame header is detected. CRC32C, not a cryptographic hash: it has to catch torn writes and bit flips, not an attacker.
-5. **Hard limits.** Define maximum key, value and record sizes. Recovery validates lengths and arithmetic **before allocating or slicing**.
+5. **Hard limits.** Define maximum key, value and record sizes. Settled in C1-2: keys up to 4 KiB, values up to 64 KiB. Recovery validates lengths and arithmetic **before allocating or slicing**.
 6. **The WAL writer.** Append-only. `put` returns `Ok` only after the record is synced, and nothing that can fail runs after the sync. A failed sync returns the error and poisons the engine until reopen.
 7. **Recovery with tail repair** (the hard part; not "stop at corruption"):
    - Validate every fragment, reassemble complete logical operations, and track `last_valid_offset`: the end of the last fully valid operation.

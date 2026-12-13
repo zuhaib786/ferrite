@@ -5,6 +5,9 @@ use std::io;
 pub enum Error {
     Io(io::Error),
     Header(HeaderError),
+    Corruption(&'static str),
+    KeyTooLarge(usize),
+    ValueTooLarge(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +32,9 @@ impl fmt::Display for Error {
         match self {
             Self::Io(e) => e.fmt(f),
             Self::Header(e) => e.fmt(f),
+            Self::Corruption(s) => write!(f, "corruption error: {}", s),
+            Self::ValueTooLarge(val) => write!(f, "record value too large: {}", val),
+            Self::KeyTooLarge(val) => write!(f, "record key too large: {}", val),
         }
     }
 }
