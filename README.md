@@ -4,7 +4,7 @@
 
 A crash-safe, embedded key-value storage engine in Rust: a log-structured merge tree with a write-ahead log, a manifest and compaction, tested by deterministic simulation.
 
-> **Status: design only.** There is no code yet. The plan, sprint by sprint, is in [capstone.md](capstone.md).
+> **Status: the first sprint is in progress, with three of its four parts done.** The storage layer, the write-ahead log's format, its writer, and crash recovery are written and tested. There's no engine API yet (`open`, `put`, `get`, `delete`), so ferrite can't store a key for a caller; that's the next part. The plan, sprint by sprint, is in [capstone.md](capstone.md).
 
 ## Why "ferrite"
 
@@ -12,46 +12,92 @@ Ferrite is iron oxide: rust. Rings of ferrite were also the main memory of compu
 
 ## What it promises
 
-The fault model, stated before any code:
+The fault model:
 
 - Writes may be partial, reordered, or fail outright. `sync` may fail. A crash may discard anything not yet synced.
 - **After `sync` returns success, every byte written before it is durable.** That one promise is the whole contract.
-- **A failed `sync` stops the engine.** The operation returns the error, and every later write is refused until the engine is closed and reopened, which runs recovery. A failed `sync` is never retried: on Linux the kernel may already have dropped the unwritten pages and marked them clean, so a retry can "succeed" without writing anything (PostgreSQL's 2018 "fsyncgate").
 - On macOS, `sync` means `F_FULLFSYNC`. A plain `fsync` there stops at the drive's volatile cache.
 
-What it does **not** promise: surviving a disk that reports a successful `sync` and then loses the data. No software can; that takes replication or special hardware.
+A write has three outcomes, and the caller can tell them apart:
+
+| A write returns | The data |
+|---|---|
+| `Ok` | is durable. |
+| `KeyTooLarge`, `ValueTooLarge`, `Poisoned` | was never written: these are decided before the first byte goes out. |
+| `OutcomeUnknown` | may or may not be there after the next `open`. It's either wholly present or wholly absent, and recovery's answer sticks. |
+
+**A failed `sync` stops all writes.** It's never retried: on Linux the kernel may already have marked the unwritten pages clean, so a retry can "succeed" without writing anything (PostgreSQL's 2018 "fsyncgate"). The write that failed returns `OutcomeUnknown`, the log is cut back to where it ended before that write, and every later write returns `Poisoned` until the engine is reopened, which runs recovery. That keeps at most one write uncertain at any time, and recovery relies on it.
+
+What it does **not** promise:
+
+- Surviving a disk that reports a successful `sync` and then loses the data. No software can; that takes replication or special hardware.
+- Surviving ext4 mounted with `data=journal`, where a sync can succeed once the data reaches the journal and the later write to its final place can still fail.
+- A definite answer after a failure on top of a failure: if cutting the log back fails too, the uncertain write can be found by a reopen and still lost later. Closing that gap needs direct I/O.
+
+ferrite doesn't get around the file system's limits. It's robust where it can be, and says plainly where it can't know.
 
 ## Design in brief
 
 ```
 caller ──▶ Engine ──▶ Storage (trait)
                         ├── RealStorage        std::fs, sync_all
-                        └── SimulatedStorage   faults drawn from one seed
+                        └── SimulatedStorage   faults drawn from one seed (planned)
 ```
 
 - **Log-structured.** Writes go to a write-ahead log, then to an in-memory memtable. Full memtables are flushed to immutable sorted files (SSTables), which compaction merges.
 - **The disk is the truth.** The log and the manifest are the source of truth; everything in memory is a cache rebuilt from them on open.
 - **Sequence numbers.** Every operation carries a monotonic sequence number, never reused after recovery. Reads order data by sequence number, never by file time.
 - **All I/O goes through one `Storage` trait**, so a simulated disk can replace the real one without changing the engine.
-- **Small on purpose.** Single-threaded, one process per directory (enforced by a lock file), standard library only: no dependencies and no `unsafe`.
+- **Small on purpose.** Single-threaded, one process per directory (enforced by a lock file), standard library only: no dependencies, and `unsafe` is forbidden by a crate-level lint.
 - **API:** `open`, `put`, `get`, `delete`, `close`.
+
+## What's built
+
+| Module | What it does |
+|---|---|
+| `storage.rs`, `storage/real.rs` | The `Storage` trait, through which every file operation goes, and `RealStorage` on `std::fs`. |
+| `header.rs` | The 6-byte header that starts every file: 4 bytes of magic per file kind, then a format version. Creating a file syncs the file and then its directory. |
+| `crc.rs` | CRC32C (Castagnoli), table-driven and computed at compile time. |
+| `record.rs` | A record: one put or delete with its sequence number. Keys up to 4 KiB, values up to 64 KiB. |
+| `fragment.rs` | Splits a record into checksummed fragments in 32 KiB blocks, and parses them back. Pure functions over bytes. |
+| `wal.rs` | The write-ahead log. `append` returns `Ok` only after a sync. `open` runs recovery: it cuts a torn tail, and refuses to open on mid-log corruption. |
+
+### The log's format
+
+All integers are little-endian.
+
+```
+file      = header (6 bytes), then 32 KiB blocks; the last block is usually shorter
+fragment  = checksum u32 | length u16 | kind u8 | payload
+kind      = Full 1 | First 2 | Middle 3 | Last 4      (0 is reserved, so zero padding never parses)
+record    = sequence u64 | op u8 | key_len u32 | value_len u32 | key | value      (op: Put 1, Delete 2)
+```
+
+- The checksum is CRC32C over the length, the kind and the payload, so a damaged fragment header is caught too.
+- A record that doesn't fit in what's left of a block is split into `First`, `Middle` and `Last` fragments. No fragment crosses a block boundary.
+- If a block has 1 to 6 bytes left, too few for a fragment header, they're zero padding.
+
+**Recovery** reads block by block and joins fragments back into records. After a damaged fragment, it skips to the next block rather than trust a length that may be the damaged part (LevelDB's reader does the same). Damage at the end of the log is the write that was in flight during a crash: recovery cuts it off and syncs. Damage followed by a complete, valid record can't be a torn tail: only one write is ever unsynced, and it's the last one. So `open` refuses with `Corruption` and leaves the file as it is.
 
 ## How it's tested
 
-- **Process crashes** from the first sprint: `kill -9` the engine mid-write, reopen, and check that every acknowledged write is there.
-- **Power loss** by deterministic simulation: torn writes, lost and reordered unsynced writes, failed syncs, and crashes at any point, all drawn from one random seed. A failing seed replays bit for bit. The technique comes from FoundationDB and TigerBeetle.
+- **Today:** 88 tests, one file per part of the sprint (`tests/c1_1.rs` to `tests/c1_3.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
+- **Next, process crashes:** a test runs ferrite as a child process, kills it with `kill -9` mid-write, reopens the directory, and checks that every acknowledged write is there.
+- **Later, power loss** by deterministic simulation: torn writes, lost and reordered unsynced writes, failed syncs, and crashes at any point, all drawn from one random seed. A failing seed replays bit for bit. The technique comes from FoundationDB and TigerBeetle.
+
+Each part is specified before it's written: the specs are in [exercises/](exercises), and each comes with its failing tests.
 
 ## Roadmap
 
-| Sprint | What | Ends with |
-|---|---|---|
-| C1 | `Storage`, the write-ahead log, recovery | `kill -9` mid-run; every synced write survives |
-| C2 | Memtable, reads, tombstones | deletes survive a crash |
-| C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set |
-| C4 | Deterministic simulation testing | an injected bug caught by a seed and replayed exactly |
-| C5 | One axis, measured honestly | a fair benchmark, wins and losses explained |
-| Polish | README, on-disk format, simulator guide | an honest write-up |
-| Wiring | ferrite as an OAuth 2 authorization server's token store | the server's tests pass on ferrite |
+| Sprint | What | Ends with | Status |
+|---|---|---|---|
+| C1 | `Storage`, the write-ahead log, recovery | `kill -9` mid-run; every synced write survives | in progress: 3 of 4 parts done |
+| C2 | Memtable, reads, tombstones | deletes survive a crash | |
+| C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set | |
+| C4 | Deterministic simulation testing | an injected bug caught by a seed and replayed exactly | |
+| C5 | One axis, measured honestly | a fair benchmark, wins and losses explained | |
+| Polish | README, on-disk format, simulator guide | an honest write-up | |
+| Wiring | ferrite as an OAuth 2 authorization server's token store | the server's tests pass on ferrite | |
 
 ## Not in scope
 

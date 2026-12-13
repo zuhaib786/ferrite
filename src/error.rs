@@ -38,7 +38,7 @@ impl fmt::Display for Error {
             Self::ValueTooLarge(val) => write!(f, "record value too large: {}", val),
             Self::KeyTooLarge(val) => write!(f, "record key too large: {}", val),
             Self::Poisoned => write!(f, "file poisoned"),
-            Self::OutcomeUnknown(e) => e.fmt(f),
+            Self::OutcomeUnknown(e) => write!(f, "outcome unknown: {e}"),
         }
     }
 }

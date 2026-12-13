@@ -25,7 +25,6 @@ impl<S: Storage> Wal<S> {
         let mut file = storage.open(name)?;
         check_header(storage, &file, FileKind::Wal)?;
         let (records, end) = recover(storage, &file)?;
-        // R5 (yours): if the file is longer than `end`, truncate it to `end`. Then sync, always.
         if storage.size(&file)? > end {
             storage.truncate(&mut file, end)?;
         }
@@ -46,16 +45,16 @@ impl<S: Storage> Wal<S> {
         }
         let record_bytes = record.encode()?;
         let frames = frame_record(self.end, &record_bytes);
-        storage.append(&mut self.file, &frames).map_err(|e| {
+        let written = storage
+            .append(&mut self.file, &frames)
+            .and_then(|()| storage.sync(&self.file));
+        if let Err(e) = written {
+            // The record may or may not be in the log now. Cut it back (unsynced, and its error
+            // ignored: R3) and refuse every later append.
             self.poisoned = true;
             let _ = storage.truncate(&mut self.file, self.end);
-            Error::OutcomeUnknown(e)
-        })?;
-        storage.sync(&self.file).map_err(|e| {
-            self.poisoned = true;
-            let _ = storage.truncate(&mut self.file, self.end);
-            Error::OutcomeUnknown(e)
-        })?;
+            return Err(Error::OutcomeUnknown(e));
+        }
         self.end += frames.len() as u64;
         Ok(())
     }
