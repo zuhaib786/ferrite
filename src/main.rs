@@ -29,13 +29,24 @@ fn main() -> ExitCode {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words.as_slice() {
             // `println!` goes through a line-buffered stdout, so each line is flushed before
-            // the next command runs. An `ok` is printed only once `put` has returned `Ok`.
+            // the next command runs. An `ok` is printed only once the write has returned `Ok`.
             ["put", key, value] => match engine.put(key.as_bytes(), value.as_bytes()) {
                 Ok(()) => println!("ok"),
                 Err(e) => println!("error: {e}"),
             },
             ["quit"] => break,
-            _ => println!("error: unknown command (expected `put <key> <value>` or `quit`)"),
+            ["get", key] => match engine.get(key.as_bytes()) {
+                Ok(Some(value)) => println!("{}", String::from_utf8_lossy(&value)),
+                Ok(None) => println!("(not found)"),
+                Err(e) => println!("error: {e}"),
+            },
+            ["del", key] => match engine.delete(key.as_bytes()) {
+                Ok(()) => println!("ok"),
+                Err(e) => println!("error: {e}"),
+            },
+            _ => println!(
+                "error: unknown command (expected `put <key> <value>`, `get <key>`, `del <key>` or `quit`)"
+            ),
         }
     }
 

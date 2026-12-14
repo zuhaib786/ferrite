@@ -4,7 +4,7 @@
 
 A crash-safe, embedded key-value storage engine in Rust: a log-structured merge tree with a write-ahead log, a manifest and compaction, tested by deterministic simulation.
 
-> **Status: the first sprint is done.** ferrite has a write-ahead log with crash recovery, an engine with `open`, `put`, `get`, `delete` and `close`, and a REPL. A test kills the REPL with `kill -9` mid-write and checks that every acknowledged put survived. The second sprint is in progress: the memtable, reads and deletes are done; next, the REPL learns `get` and `del`, and the crash test learns deletes. Everything lives in memory and in one log until the third sprint adds SSTables. The plan, sprint by sprint, is in [capstone.md](capstone.md).
+> **Status: two sprints of six are done.** ferrite has a write-ahead log with crash recovery, an in-memory table rebuilt from the log on every open, an engine with `open`, `put`, `get`, `delete` and `close`, and a REPL. A test streams puts, overwrites, deletes and reads into the REPL, kills it with `kill -9` mid-run, and checks that every read saw the writes acknowledged before it, and that after each crash the state is exactly what the caller was told, give or take the one write in flight. Everything lives in memory and in one log until the third sprint adds SSTables. The plan, sprint by sprint, is in [capstone.md](capstone.md).
 
 ## Why "ferrite"
 
@@ -63,7 +63,7 @@ caller ──▶ Engine ──▶ Storage (trait)
 | `wal.rs` | The write-ahead log. `append` returns `Ok` only after a sync. `open` runs recovery: it cuts a torn tail, and refuses to open on mid-log corruption or on sequence numbers out of order. |
 | `memtable.rs` | The newest entry for each key, a value or a tombstone, with its sequence number. A cache of the log, rebuilt by replaying it on every open. |
 | `engine.rs` | The engine: `open` takes the directory's lock, opens or creates the log, and replays it into the memtable. `put` and `delete` append a record with the next sequence number, and update the memtable only once it's synced. `get` reads the memtable. |
-| `main.rs` | The `ferrite <dir>` REPL: `put <key> <value>` prints `ok` once the put is durable. |
+| `main.rs` | The `ferrite <dir>` REPL: `put <key> <value>` and `del <key>` print `ok` once the write is durable; `get <key>` prints the value or `(not found)`. |
 
 ### The log's format
 
@@ -84,7 +84,7 @@ record    = sequence u64 | op u8 | key_len u32 | value_len u32 | key | value    
 
 ## How it's tested
 
-- **Today:** 133 tests, one file per exercise (`tests/c1_1.rs` to `tests/c2_1.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
+- **Today:** 140 tests, one file per exercise (`tests/c1_1.rs` to `tests/c2_2.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
 - **Process crashes:** a test streams puts into the REPL, kills it with `kill -9` after a random number of acknowledgments, reopens the directory, and checks that every acknowledged put is there, and that the log is byte for byte what one clean writer would leave. Six crashes in a row on one directory. A process crash keeps whatever reached the kernel's page cache, so this can't tell a synced write from an unsynced one; power loss can.
 - **Next, power loss** by deterministic simulation (C4): torn writes, lost and reordered unsynced writes, failed syncs, and crashes at any point, all drawn from one random seed. A failing seed replays bit for bit. The technique comes from FoundationDB and TigerBeetle.
 
@@ -95,8 +95,8 @@ Each part is specified before it's written: the specs are in [exercises/](exerci
 | Sprint | What | Ends with | Status |
 |---|---|---|---|
 | C1 | `Storage`, the write-ahead log, recovery | `kill -9` mid-run; every synced write survives | done |
-| C2 | Memtable, reads, tombstones | deletes survive a crash | in progress: 1 of 2 parts done |
-| C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set | |
+| C2 | Memtable, reads, tombstones | deletes survive a crash | done |
+| C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set | next |
 | C4 | Deterministic simulation testing | an injected bug caught by a seed and replayed exactly | |
 | C5 | One axis, measured honestly | a fair benchmark, wins and losses explained | |
 | Polish | README, on-disk format, simulator guide | an honest write-up | |

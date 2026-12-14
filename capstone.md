@@ -2,7 +2,7 @@
 
 This file is the whole plan: the contract, the design rules, and the sprints. It merges the two Zig-era files from `lzig` (`objective.md`, the spec, and `capstone.md`, the roadmap) into one source of truth. If the code and this file disagree, fix one of them in the same commit.
 
-**Status (2026-12-15):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2-1 (steps 1–5) done. C2-2, C2's demo, is next.
+**Status (2026-12-15):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2's code is done: C2-1 (steps 1–5) and C2-2 (the demo). Next: C2's "done when" quiz, then C3.
 
 ## Resuming a session
 
@@ -232,7 +232,7 @@ A session is one sitting. The budgets come from the Zig plan's day counts. Dates
 
 **Done when:** for any key you can name the authority (the log) and the cache (the memtable); a `delete` survives a crash; no error path exists after a successful sync.
 
-**Demo:** interleave puts, overwrites and deletes; crash; recover. Reads return the last acknowledged value, or "not found" for deleted keys.
+**Demo:** interleave puts, overwrites and deletes; crash; recover. Reads return the last acknowledged value, or "not found" for deleted keys. Settled in C2-2: the REPL's `get` prints the value or `(not found)`, and `del` prints `ok`. The harness checks every read during the run against the writes acknowledged before it, and after each crash the whole state against two allowed answers: what the caller was told, or that plus the in-flight write. That's C4's three-state model, under `kill -9` only.
 
 ---
 
