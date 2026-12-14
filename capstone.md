@@ -2,7 +2,7 @@
 
 This file is the whole plan: the contract, the design rules, and the sprints. It merges the two Zig-era files from `lzig` (`objective.md`, the spec, and `capstone.md`, the roadmap) into one source of truth. If the code and this file disagree, fix one of them in the same commit.
 
-**Status (2026-12-15):** C1's code is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). Next: C2.
+**Status (2026-12-15):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2-1 (steps 1–5) done. C2-2, C2's demo, is next.
 
 ## Resuming a session
 
@@ -211,11 +211,11 @@ A session is one sitting. The budgets come from the Zig plan's day counts. Dates
 
 **Steps:**
 
-1. **The memtable is a `BTreeMap<Vec<u8>, Entry>`**, where an entry is a value or a tombstone, with its sequence number. It's rebuilt entirely from the WAL on recovery.
+1. **The memtable is a `BTreeMap<Vec<u8>, Entry>`**, where an entry is a value or a tombstone, with its sequence number. It's rebuilt entirely from the WAL on recovery. Settled in C2-1: `Memtable::get` has three answers (a value, a tombstone, or never seen), because C3 must tell "deleted" from "look in the SSTables"; `Engine::get` returns an owned value in a `Result`, so the signature survives C3's file reads, and a key too long to exist is `Ok(None)`.
 2. **The `put` order:** encode and check, append, sync, then update the memtable.
-3. **`delete` writes a durable tombstone**: a real WAL record with its own sequence number. A forgotten delete is a resurrected key.
+3. **`delete` writes a durable tombstone**: a real WAL record with its own sequence number. A forgotten delete is a resurrected key. Settled in C2-1: `delete` writes a tombstone every time, even for a key the memtable doesn't have. Skipping it is sound in C2 but unsound in C3, where the key may be in an SSTable. `put` and `delete` share one write path.
 4. **`get`:** look up the memtable; a tombstone means "not found".
-5. **Recovery:** replay the WAL into a fresh memtable. The invariant to defend: throw the memtable away, replay, and get the same state.
+5. **Recovery:** replay the WAL into a fresh memtable. The invariant to defend: throw the memtable away, replay, and get the same state. Settled in C2-1: sequence numbers must strictly increase through the log, starting above 0, because replay lets the last record win. `Wal::open` checks it before cutting a torn tail, and returns `Corruption` with the file untouched.
 
 **Rust notes:**
 

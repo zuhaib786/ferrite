@@ -15,6 +15,8 @@ pub mod fragment;
 #[doc(hidden)]
 pub mod header;
 #[doc(hidden)]
+pub mod memtable;
+#[doc(hidden)]
 pub mod record;
 #[doc(hidden)]
 pub mod wal;

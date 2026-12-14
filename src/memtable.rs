@@ -1,0 +1,46 @@
+use std::collections::BTreeMap;
+
+use crate::record::{Op, Record};
+
+/// What the memtable knows about one key: its newest value, or that it was deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Value { sequence: u64, value: Vec<u8> },
+    Tombstone { sequence: u64 },
+}
+
+/// The newest entry for each key the log has touched, in key order: a cache of the log.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Memtable {
+    table: BTreeMap<Vec<u8>, Entry>,
+}
+
+impl Memtable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Replaces the key's entry with the record's. The caller applies records in sequence
+    /// order.
+    pub fn apply(&mut self, record: Record) {
+        let sequence = record.sequence;
+        let (key, entry) = match record.op {
+            Op::Put { key, value } => (key, Entry::Value { sequence, value }),
+            Op::Delete { key } => (key, Entry::Tombstone { sequence }),
+        };
+        self.table.insert(key, entry);
+    }
+
+    pub fn get(&self, key: &[u8]) -> Option<&Entry> {
+        self.table.get(key)
+    }
+
+    /// A memtable with `records` applied in log order.
+    pub fn from_records(records: Vec<Record>) -> Self {
+        let mut table = Self::new();
+        for record in records {
+            table.apply(record);
+        }
+        table
+    }
+}

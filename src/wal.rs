@@ -27,6 +27,18 @@ impl<S: Storage> Wal<S> {
         let mut file = storage.open(name)?;
         check_header(storage, &file, FileKind::Wal)?;
         let (records, end) = recover(storage, &file)?;
+        // Replay lets the last record win, which is right only if log order is sequence order.
+        // The engine appends `last + 1` every time, so only a log ferrite didn't write fails
+        // this. It runs before the cut, so a refused log is left untouched.
+        let mut last_sequence = 0;
+        for record in &records {
+            if record.sequence <= last_sequence {
+                return Err(Error::Corruption(
+                    "sequence numbers of records found out of order in the log",
+                ));
+            }
+            last_sequence = record.sequence;
+        }
         if storage.size(&file)? > end {
             storage.truncate(&mut file, end)?;
         }
