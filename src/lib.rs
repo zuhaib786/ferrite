@@ -1,20 +1,23 @@
 //! ferrite: a crash-safe, embedded key-value storage engine. The plan is in `capstone.md`.
+//!
+//! The crate root is the API. The internal modules are public only so that the tests in
+//! `tests/` can reach them by path (`ferrite::wal::Wal`); they're hidden from the docs, and
+//! nothing outside ferrite should rely on them.
 
-mod crc;
 mod error;
-mod fragment;
-mod header;
-mod record;
 mod storage;
-mod wal;
 
-pub use crc::crc32c;
+#[doc(hidden)]
+pub mod crc;
+#[doc(hidden)]
+pub mod fragment;
+#[doc(hidden)]
+pub mod header;
+#[doc(hidden)]
+pub mod record;
+#[doc(hidden)]
+pub mod wal;
+
 pub use error::{Error, HeaderError};
-pub use fragment::{
-    BLOCK_SIZE, FRAGMENT_HEADER_LEN, Fragment, FragmentError, FragmentKind, frame_record,
-    parse_fragment,
-};
-pub use header::{FileKind, HEADER_LEN, check_header, create_with_header, write_header};
-pub use record::{MAX_KEY_LEN, MAX_RECORD_LEN, MAX_VALUE_LEN, Op, RECORD_HEADER_LEN, Record};
+pub use record::{MAX_KEY_LEN, MAX_VALUE_LEN};
 pub use storage::{RealStorage, Storage};
-pub use wal::Wal;

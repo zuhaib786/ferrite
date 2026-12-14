@@ -1,8 +1,10 @@
-use super::{
-    BLOCK_SIZE, Error, FRAGMENT_HEADER_LEN, FileKind, Fragment, FragmentKind, HEADER_LEN,
-    MAX_RECORD_LEN, Record, Storage, check_header, create_with_header, frame_record,
-    parse_fragment,
+use crate::error::Error;
+use crate::fragment::{
+    BLOCK_SIZE, FRAGMENT_HEADER_LEN, Fragment, FragmentKind, frame_record, parse_fragment,
 };
+use crate::header::{FileKind, HEADER_LEN, check_header, create_with_header};
+use crate::record::{MAX_RECORD_LEN, Record};
+use crate::storage::Storage;
 
 pub struct Wal<S: Storage> {
     file: S::File,

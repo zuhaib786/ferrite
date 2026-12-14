@@ -1,4 +1,4 @@
-use super::crc32c;
+use crate::crc::crc32c;
 
 pub const BLOCK_SIZE: usize = 32 * 1024;
 pub const FRAGMENT_HEADER_LEN: usize = 7;

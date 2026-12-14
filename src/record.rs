@@ -1,4 +1,4 @@
-use super::Error;
+use crate::error::Error;
 
 pub const RECORD_HEADER_LEN: usize = 17;
 pub const MAX_KEY_LEN: usize = 4 * 1024;

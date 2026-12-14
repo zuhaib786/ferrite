@@ -1,16 +1,14 @@
 //! C1-1: the `Storage` trait, `RealStorage`, and file headers.
 //!
 //! Spec: `exercises/c1-1.md`. Run with `cargo test --test c1_1`.
-//! Everything is imported from the crate root, so organize your modules however you like.
+//! The API comes from the crate root, and the internals from their modules (`ferrite::header`).
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ferrite::{
-    Error, FileKind, HEADER_LEN, HeaderError, RealStorage, Storage, check_header,
-    create_with_header, write_header,
-};
+use ferrite::header::{FileKind, HEADER_LEN, check_header, create_with_header, write_header};
+use ferrite::{Error, HeaderError, RealStorage, Storage};
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -1,17 +1,19 @@
 //! C1-3: the WAL writer, and recovery with tail repair.
 //!
 //! Spec: `exercises/c1-3.md`. Run with `cargo test --test c1_3`.
-//! Everything is imported from the crate root, so organize your modules however you like.
+//! The API comes from the crate root, and the internals from their modules (`ferrite::wal`).
 
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ferrite::{
-    BLOCK_SIZE, Error, FRAGMENT_HEADER_LEN, HEADER_LEN, HeaderError, MAX_KEY_LEN, MAX_RECORD_LEN,
-    MAX_VALUE_LEN, Op, RECORD_HEADER_LEN, RealStorage, Record, Storage, Wal, crc32c, frame_record,
-};
+use ferrite::crc::crc32c;
+use ferrite::fragment::{BLOCK_SIZE, FRAGMENT_HEADER_LEN, frame_record};
+use ferrite::header::HEADER_LEN;
+use ferrite::record::{MAX_RECORD_LEN, Op, RECORD_HEADER_LEN, Record};
+use ferrite::wal::Wal;
+use ferrite::{Error, HeaderError, MAX_KEY_LEN, MAX_VALUE_LEN, RealStorage, Storage};
 
 // ---------------------------------------------------------------------------
 // Helpers

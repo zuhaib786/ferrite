@@ -1,16 +1,19 @@
 //! C1-2: the WAL format. CRC32C, records, fragments and blocks.
 //!
 //! Spec: `exercises/c1-2.md`. Run with `cargo test --test c1_2`.
-//! Everything is imported from the crate root. Nothing here touches a file: the format is pure
-//! functions over bytes, and C1-3 puts them behind `Storage`.
+//! The API comes from the crate root, and the internals from their modules. Nothing here
+//! touches a file: the format is pure functions over bytes, and C1-3 puts them behind `Storage`.
 
 use std::fmt::Debug;
 
-use ferrite::{
-    BLOCK_SIZE, Error, FRAGMENT_HEADER_LEN, Fragment, FragmentError, FragmentKind, HEADER_LEN,
-    MAX_KEY_LEN, MAX_RECORD_LEN, MAX_VALUE_LEN, Op, RECORD_HEADER_LEN, Record, crc32c,
-    frame_record, parse_fragment,
+use ferrite::crc::crc32c;
+use ferrite::fragment::{
+    BLOCK_SIZE, FRAGMENT_HEADER_LEN, Fragment, FragmentError, FragmentKind, frame_record,
+    parse_fragment,
 };
+use ferrite::header::HEADER_LEN;
+use ferrite::record::{MAX_RECORD_LEN, Op, RECORD_HEADER_LEN, Record};
+use ferrite::{Error, MAX_KEY_LEN, MAX_VALUE_LEN};
 
 // ---------------------------------------------------------------------------
 // Helpers
