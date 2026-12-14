@@ -4,6 +4,7 @@
 //! `tests/` can reach them by path (`ferrite::wal::Wal`); they're hidden from the docs, and
 //! nothing outside ferrite should rely on them.
 
+mod engine;
 mod error;
 mod storage;
 
@@ -18,6 +19,7 @@ pub mod record;
 #[doc(hidden)]
 pub mod wal;
 
+pub use engine::Engine;
 pub use error::{Error, HeaderError};
 pub use record::{MAX_KEY_LEN, MAX_VALUE_LEN};
 pub use storage::{RealStorage, Storage};

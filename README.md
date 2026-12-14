@@ -4,7 +4,7 @@
 
 A crash-safe, embedded key-value storage engine in Rust: a log-structured merge tree with a write-ahead log, a manifest and compaction, tested by deterministic simulation.
 
-> **Status: the first sprint is in progress, with three of its four parts done.** The storage layer, the write-ahead log's format, its writer, and crash recovery are written and tested. There's no engine API yet (`open`, `put`, `get`, `delete`), so ferrite can't store a key for a caller; that's the next part. The plan, sprint by sprint, is in [capstone.md](capstone.md).
+> **Status: the first sprint is done.** ferrite has a write-ahead log with crash recovery, an engine with `open`, `put` and `close`, and a REPL. A test kills the REPL with `kill -9` mid-write and checks that every acknowledged put survived. There's no `get` or `delete` yet: reads come in the next sprint, with the memtable. The plan, sprint by sprint, is in [capstone.md](capstone.md).
 
 ## Why "ferrite"
 
@@ -61,6 +61,8 @@ caller ──▶ Engine ──▶ Storage (trait)
 | `record.rs` | A record: one put or delete with its sequence number. Keys up to 4 KiB, values up to 64 KiB. |
 | `fragment.rs` | Splits a record into checksummed fragments in 32 KiB blocks, and parses them back. Pure functions over bytes. |
 | `wal.rs` | The write-ahead log. `append` returns `Ok` only after a sync. `open` runs recovery: it cuts a torn tail, and refuses to open on mid-log corruption. |
+| `engine.rs` | The engine: `open` takes the directory's lock, then opens or creates the log, and `put` gives each record the next sequence number. |
+| `main.rs` | The `ferrite <dir>` REPL: `put <key> <value>` prints `ok` once the put is durable. |
 
 ### The log's format
 
@@ -81,9 +83,9 @@ record    = sequence u64 | op u8 | key_len u32 | value_len u32 | key | value    
 
 ## How it's tested
 
-- **Today:** 88 tests, one file per part of the sprint (`tests/c1_1.rs` to `tests/c1_3.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
-- **Next, process crashes:** a test runs ferrite as a child process, kills it with `kill -9` mid-write, reopens the directory, and checks that every acknowledged write is there.
-- **Later, power loss** by deterministic simulation: torn writes, lost and reordered unsynced writes, failed syncs, and crashes at any point, all drawn from one random seed. A failing seed replays bit for bit. The technique comes from FoundationDB and TigerBeetle.
+- **Today:** 111 tests, one file per part of the sprint (`tests/c1_1.rs` to `tests/c1_4.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
+- **Process crashes:** a test streams puts into the REPL, kills it with `kill -9` after a random number of acknowledgments, reopens the directory, and checks that every acknowledged put is there, and that the log is byte for byte what one clean writer would leave. Six crashes in a row on one directory. A process crash keeps whatever reached the kernel's page cache, so this can't tell a synced write from an unsynced one; power loss can.
+- **Next, power loss** by deterministic simulation (C4): torn writes, lost and reordered unsynced writes, failed syncs, and crashes at any point, all drawn from one random seed. A failing seed replays bit for bit. The technique comes from FoundationDB and TigerBeetle.
 
 Each part is specified before it's written: the specs are in [exercises/](exercises), and each comes with its failing tests.
 
@@ -91,8 +93,8 @@ Each part is specified before it's written: the specs are in [exercises/](exerci
 
 | Sprint | What | Ends with | Status |
 |---|---|---|---|
-| C1 | `Storage`, the write-ahead log, recovery | `kill -9` mid-run; every synced write survives | in progress: 3 of 4 parts done |
-| C2 | Memtable, reads, tombstones | deletes survive a crash | |
+| C1 | `Storage`, the write-ahead log, recovery | `kill -9` mid-run; every synced write survives | done |
+| C2 | Memtable, reads, tombstones | deletes survive a crash | next |
 | C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set | |
 | C4 | Deterministic simulation testing | an injected bug caught by a seed and replayed exactly | |
 | C5 | One axis, measured honestly | a fair benchmark, wins and losses explained | |
