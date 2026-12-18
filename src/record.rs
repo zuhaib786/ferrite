@@ -5,8 +5,9 @@ pub const MAX_KEY_LEN: usize = 4 * 1024;
 pub const MAX_VALUE_LEN: usize = 64 * 1024;
 pub const MAX_RECORD_LEN: usize = RECORD_HEADER_LEN + MAX_KEY_LEN + MAX_VALUE_LEN;
 
-const PUT: u8 = 1;
-const DELETE: u8 = 2;
+/// Record kinds. A table entry uses the same ones (C3-1).
+pub(crate) const PUT: u8 = 1;
+pub(crate) const DELETE: u8 = 2;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum Op {

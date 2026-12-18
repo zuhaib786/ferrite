@@ -19,6 +19,8 @@ pub mod memtable;
 #[doc(hidden)]
 pub mod record;
 #[doc(hidden)]
+pub mod table;
+#[doc(hidden)]
 pub mod wal;
 
 pub use engine::Engine;

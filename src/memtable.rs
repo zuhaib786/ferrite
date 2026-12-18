@@ -43,4 +43,9 @@ impl Memtable {
         }
         table
     }
+    pub fn iter(&self) -> impl Iterator<Item = (&[u8], &Entry)> {
+        self.table
+            .iter()
+            .map(|(key, entry)| (key.as_slice(), entry))
+    }
 }

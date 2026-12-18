@@ -2,7 +2,7 @@
 
 This file is the whole plan: the contract, the design rules, and the sprints. It merges the two Zig-era files from `lzig` (`objective.md`, the spec, and `capstone.md`, the roadmap) into one source of truth. If the code and this file disagree, fix one of them in the same commit.
 
-**Status (2026-12-15):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2's code is done: C2-1 (steps 1–5) and C2-2 (the demo). Next: C2's "done when" quiz, then C3.
+**Status (2026-12-19):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2 is done: C2-1 (steps 1–5) and C2-2 (the demo). C3-1 is done: the SSTable format (step 1, [exercises/c3-1.md](exercises/c3-1.md)). Next: C3-2, the manifest.
 
 ## Resuming a session
 
@@ -263,6 +263,8 @@ The largest sprint. The reference is LevelDB and RocksDB, not TigerBeetle.
 6. **Compaction policy, written down: size-tiered full compaction.** A k-way merge. **A tombstone may be dropped only when the compaction includes every older SSTable that could hold its key.** Full compaction satisfies this; partial compaction doesn't. State the rule in the code.
 7. **The commit protocol for any structural change** (flush or compaction), in this exact order: sync the new files, `rename` the temporaries, sync the directory, append and sync the manifest edit, delete obsolete files, sync the directory.
 8. **Recovery against the filesystem.** The directory listing is not authority: temporary and orphan files that the manifest doesn't name are ignored and safely removed during recovery.
+
+**Exercises** (decided 15 Dec): C3-1, the SSTable format (step 1, and the search inside a table from step 2). C3-2, the manifest (step 4, with the `log/` module that the WAL and the manifest share). C3-3, flush, WAL generations and the read path (steps 2, 3, 5, 7 and 8). C3-4, compaction and the demo (step 6).
 
 **Rust notes:**
 
