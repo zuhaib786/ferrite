@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferrite::crc::crc32c;
-use ferrite::fragment::{BLOCK_SIZE, FRAGMENT_HEADER_LEN, frame_record};
 use ferrite::header::HEADER_LEN;
+use ferrite::log::fragment::{BLOCK_SIZE, FRAGMENT_HEADER_LEN, frame_payload};
 use ferrite::record::{MAX_RECORD_LEN, Op, RECORD_HEADER_LEN, Record};
 use ferrite::wal::Wal;
 use ferrite::{Error, HeaderError, MAX_KEY_LEN, MAX_VALUE_LEN, RealStorage, Storage};
@@ -232,7 +232,7 @@ fn wal_header() -> Vec<u8> {
 
 /// Appends `record` to a WAL image the way the writer would: framed at the image's end.
 fn push(image: &mut Vec<u8>, record: &Record) {
-    let framed = frame_record(image.len() as u64, &record.encode().unwrap());
+    let framed = frame_payload(image.len() as u64, &record.encode().unwrap());
     image.extend_from_slice(&framed);
 }
 
@@ -792,7 +792,7 @@ fn r5_a_torn_record_holding_wal_bytes_is_still_a_torn_tail() {
     // begin. A value can hold anything, including bytes that frame valid records. In a torn
     // last record they must not count as a valid record after the damage, or a crash during
     // that put would make the WAL refuse to open.
-    let framed = frame_record(0, &put(9, b"inner", b"looks valid").encode().unwrap());
+    let framed = frame_payload(0, &put(9, b"inner", b"looks valid").encode().unwrap());
     let value: Vec<u8> = framed.iter().copied().cycle().take(50_000).collect();
     let records = [put(1, b"a", b"1"), put(2, b"b", &value)];
     let (bytes, ends) = image(&records);

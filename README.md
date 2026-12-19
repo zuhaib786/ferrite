@@ -59,10 +59,12 @@ caller ──▶ Engine ──▶ Storage (trait)
 | `header.rs` | The 6-byte header that starts every file: 4 bytes of magic per file kind, then a format version. Creating a file syncs the file and then its directory. |
 | `crc.rs` | CRC32C (Castagnoli), table-driven and computed at compile time. |
 | `record.rs` | A record: one put or delete with its sequence number. Keys up to 4 KiB, values up to 64 KiB. |
-| `fragment.rs` | Splits a record into checksummed fragments in 32 KiB blocks, and parses them back. Pure functions over bytes. |
-| `wal.rs` | The write-ahead log. `append` returns `Ok` only after a sync. `open` runs recovery: it cuts a torn tail, and refuses to open on mid-log corruption or on sequence numbers out of order. |
+| `log/fragment.rs` | Splits a payload into checksummed fragments in 32 KiB blocks, and parses them back. Pure functions over bytes. |
+| `log/mod.rs` | The log that the WAL and the manifest share. `append` returns `Ok` only after a sync, and poisons the log if a write or sync fails. `open` runs recovery: it hands each whole payload to the caller's decoder, which keeps it, calls it damage, or refuses the log; it cuts a torn tail, and refuses mid-log corruption, leaving the file as it is. |
+| `wal.rs` | The write-ahead log: records on the shared log, whose decoder also refuses sequence numbers out of order. |
 | `memtable.rs` | The newest entry for each key, a value or a tombstone, with its sequence number. A cache of the log, rebuilt by replaying it on every open. |
 | `table.rs` | A sorted string table (SSTable): a memtable written once, in key order, as ~4 KiB blocks, an index of each block's last key, and a checksummed footer. `open` reads only the footer and the index, and refuses a cut-off or damaged one; `get` binary-searches the index and reads one block. |
+| `manifest.rs` | The authority for which files are live. An edit is a list of changes (counters, WALs and tables added or removed) appended to its own log. `FileSet::apply` lands an edit whole or not at all: each change is checked as it's made, and the result is checked for file numbers never handed out, tables past the last sequence, and overlapping sequence ranges. On open, an edit that doesn't apply refuses the manifest. |
 | `engine.rs` | The engine: `open` takes the directory's lock, opens or creates the log, and replays it into the memtable. `put` and `delete` append a record with the next sequence number, and update the memtable only once it's synced. `get` reads the memtable. |
 | `main.rs` | The `ferrite <dir>` REPL: `put <key> <value>` and `del <key>` print `ok` once the write is durable; `get <key>` prints the value or `(not found)`. |
 
@@ -83,9 +85,22 @@ record    = sequence u64 | op u8 | key_len u32 | value_len u32 | key | value    
 
 **Recovery** reads block by block and joins fragments back into records. After a damaged fragment, it skips to the next block rather than trust a length that may be the damaged part (LevelDB's reader does the same). Damage at the end of the log is the write that was in flight during a crash: recovery cuts it off and syncs. Damage followed by a complete, valid record can't be a torn tail: only one write is ever unsynced, and it's the last one. So `open` refuses with `Corruption` and leaves the file as it is.
 
+### The manifest's format
+
+The manifest is a log in the same format, with header kind `Manifest`. Each payload is one edit:
+
+```
+edit    = change*                                   (an empty edit is no bytes)
+change  = tag u8 | fields, each a u64
+tag     = LastSequence 1 | NextFileNumber 2 | AddWal 3 | RemoveWal 4
+        | AddTable 5 (number, min_sequence, max_sequence) | RemoveTable 6
+```
+
+Every tag but `AddTable` has one field. An unknown tag, or a change cut short, is damage.
+
 ## How it's tested
 
-- **Today:** 162 tests, one file per exercise (`tests/c1_1.rs` to `tests/c3_1.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
+- **Today:** 196 tests, one file per exercise (`tests/c1_1.rs` to `tests/c3_2.rs`), each checked first against a reference implementation with injected bugs. The write-ahead log's tests fail appends, syncs and truncates on purpose through a wrapping `Storage`, and build damaged logs byte by byte: torn tails, lost blocks, zeros, junk, orphan fragments, records that fail to decode. The manifest's tests replay histories from a reference model, with the changes inside each edit shuffled, and cut the file at every byte. Run them with `cargo test`; ferrite needs Rust 1.89 or later.
 - **Process crashes:** a test streams puts into the REPL, kills it with `kill -9` after a random number of acknowledgments, reopens the directory, and checks that every acknowledged put is there, and that the log is byte for byte what one clean writer would leave. Six crashes in a row on one directory. A process crash keeps whatever reached the kernel's page cache, so this can't tell a synced write from an unsynced one; power loss can.
 - **Next, power loss** by deterministic simulation (C4): torn writes, lost and reordered unsynced writes, failed syncs, and crashes at any point, all drawn from one random seed. A failing seed replays bit for bit. The technique comes from FoundationDB and TigerBeetle.
 
@@ -97,7 +112,7 @@ Each part is specified before it's written: the specs are in [exercises/](exerci
 |---|---|---|---|
 | C1 | `Storage`, the write-ahead log, recovery | `kill -9` mid-run; every synced write survives | done |
 | C2 | Memtable, reads, tombstones | deletes survive a crash | done |
-| C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set | in progress: C3-1 of 4 done |
+| C3 | SSTables, manifest, compaction | a crash mid-compaction reopens to a consistent file set | in progress: C3-2 of 4 done |
 | C4 | Deterministic simulation testing | an injected bug caught by a seed and replayed exactly | |
 | C5 | One axis, measured honestly | a fair benchmark, wins and losses explained | |
 | Polish | README, on-disk format, simulator guide | an honest write-up | |

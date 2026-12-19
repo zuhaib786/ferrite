@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ferrite::fragment::frame_record;
 use ferrite::header::HEADER_LEN;
+use ferrite::log::fragment::frame_payload;
 use ferrite::memtable::{Entry, Memtable};
 use ferrite::record::{Op, Record};
 use ferrite::wal::Wal;
@@ -147,7 +147,7 @@ fn wal_header() -> Vec<u8> {
 fn image(records: &[Record]) -> Vec<u8> {
     let mut bytes = wal_header();
     for record in records {
-        let framed = frame_record(bytes.len() as u64, &record.encode().unwrap());
+        let framed = frame_payload(bytes.len() as u64, &record.encode().unwrap());
         bytes.extend_from_slice(&framed);
     }
     bytes

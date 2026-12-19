@@ -15,8 +15,8 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use ferrite::fragment::frame_record;
 use ferrite::header::HEADER_LEN;
+use ferrite::log::fragment::frame_payload;
 use ferrite::record::{Op, Record};
 use ferrite::wal::Wal;
 use ferrite::{Engine, Error, HeaderError, MAX_KEY_LEN, MAX_VALUE_LEN, RealStorage, Storage};
@@ -144,7 +144,7 @@ fn wal_header() -> Vec<u8> {
 fn image(records: &[Record]) -> Vec<u8> {
     let mut bytes = wal_header();
     for record in records {
-        let framed = frame_record(bytes.len() as u64, &record.encode().unwrap());
+        let framed = frame_payload(bytes.len() as u64, &record.encode().unwrap());
         bytes.extend_from_slice(&framed);
     }
     bytes
@@ -152,7 +152,7 @@ fn image(records: &[Record]) -> Vec<u8> {
 
 /// `record`'s frames as they'd be appended to `image`, cut after `keep` bytes: a torn append.
 fn torn(image: &[u8], record: &Record, keep: usize) -> Vec<u8> {
-    let framed = frame_record(image.len() as u64, &record.encode().unwrap());
+    let framed = frame_payload(image.len() as u64, &record.encode().unwrap());
     assert!(keep < framed.len());
     [image, &framed[..keep]].concat()
 }

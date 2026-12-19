@@ -50,7 +50,7 @@ pub enum FragmentError {
     BadKind,
 }
 
-pub fn frame_record(offset: u64, record: &[u8]) -> Vec<u8> {
+pub fn frame_payload(offset: u64, record: &[u8]) -> Vec<u8> {
     // Where `offset` falls in its block, and how many bytes that block has left.
     let mut at = (offset % BLOCK_SIZE as u64) as usize;
     let room = BLOCK_SIZE - at;

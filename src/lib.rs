@@ -11,9 +11,11 @@ mod storage;
 #[doc(hidden)]
 pub mod crc;
 #[doc(hidden)]
-pub mod fragment;
-#[doc(hidden)]
 pub mod header;
+#[doc(hidden)]
+pub mod log;
+#[doc(hidden)]
+pub mod manifest;
 #[doc(hidden)]
 pub mod memtable;
 #[doc(hidden)]

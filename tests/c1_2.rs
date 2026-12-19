@@ -7,11 +7,11 @@
 use std::fmt::Debug;
 
 use ferrite::crc::crc32c;
-use ferrite::fragment::{
-    BLOCK_SIZE, FRAGMENT_HEADER_LEN, Fragment, FragmentError, FragmentKind, frame_record,
+use ferrite::header::HEADER_LEN;
+use ferrite::log::fragment::{
+    BLOCK_SIZE, FRAGMENT_HEADER_LEN, Fragment, FragmentError, FragmentKind, frame_payload,
     parse_fragment,
 };
-use ferrite::header::HEADER_LEN;
 use ferrite::record::{MAX_RECORD_LEN, Op, RECORD_HEADER_LEN, Record};
 use ferrite::{Error, MAX_KEY_LEN, MAX_VALUE_LEN};
 
@@ -180,7 +180,7 @@ fn check_framed(offset: u64, record: &[u8], out: &[u8]) -> Vec<(u8, usize)> {
 /// will.
 fn append(log: &mut Vec<u8>, record: &[u8]) {
     let offset = log.len() as u64;
-    let out = frame_record(offset, record);
+    let out = frame_payload(offset, record);
     check_framed(offset, record, &out);
     log.extend_from_slice(&out);
 }
@@ -487,7 +487,7 @@ fn r5_frame_layout() {
     assert_eq!(FRAGMENT_HEADER_LEN, 7);
     // Right after the file header there's room, so one Full fragment. The checksum is
     // CRC32C([14, 0, 1] ++ payload), computed independently of any code in this repo.
-    let out = frame_record(HEADER_LEN as u64, b"hello, ferrite");
+    let out = frame_payload(HEADER_LEN as u64, b"hello, ferrite");
     let mut expected = Vec::new();
     expected.extend_from_slice(&[0x21, 0x8A, 0xD1, 0x84]); // checksum 0x84D1_8A21, u32 LE
     expected.extend_from_slice(&[14, 0]); // length, u16 LE
@@ -503,7 +503,7 @@ fn r5_frame_layout() {
 fn r6_a_large_record_is_split_across_blocks() {
     let record = Rng(1).bytes(MAX_RECORD_LEN);
     let offset = HEADER_LEN as u64;
-    let out = frame_record(offset, &record);
+    let out = frame_payload(offset, &record);
     let first = BLOCK_SIZE - HEADER_LEN - FRAGMENT_HEADER_LEN; // the rest of block 0
     let middle = BLOCK_SIZE - FRAGMENT_HEADER_LEN; // all of block 1
     let last = MAX_RECORD_LEN - first - middle;
@@ -518,7 +518,7 @@ fn r6_fewer_than_seven_bytes_left_are_a_zero_trailer() {
     for left in 1..FRAGMENT_HEADER_LEN {
         for block in [1, 2, 6] {
             let offset = (block * BLOCK_SIZE - left) as u64;
-            let out = frame_record(offset, b"payload");
+            let out = frame_payload(offset, b"payload");
             // check_framed checks the zeros; here, that the fragment follows right after them.
             assert_eq!(check_framed(offset, b"payload", &out), [(FULL, 7)]);
             assert_eq!(out.len(), left + FRAGMENT_HEADER_LEN + 7);
@@ -530,13 +530,13 @@ fn r6_fewer_than_seven_bytes_left_are_a_zero_trailer() {
 fn r6_seven_or_eight_bytes_left_start_a_first_fragment() {
     // Exactly 7 left: an empty First fills the block (LevelDB's rule). With 8, it carries 1 byte.
     let offset = (BLOCK_SIZE - 7) as u64;
-    let out = frame_record(offset, b"payload");
+    let out = frame_payload(offset, b"payload");
     assert_eq!(
         check_framed(offset, b"payload", &out),
         [(FIRST, 0), (LAST, 7)]
     );
     let offset = (2 * BLOCK_SIZE - 8) as u64;
-    let out = frame_record(offset, b"payload");
+    let out = frame_payload(offset, b"payload");
     assert_eq!(
         check_framed(offset, b"payload", &out),
         [(FIRST, 1), (LAST, 6)]
@@ -547,18 +547,18 @@ fn r6_seven_or_eight_bytes_left_start_a_first_fragment() {
 fn r6_a_record_can_end_exactly_at_a_block_boundary() {
     let offset = HEADER_LEN as u64;
     let fits = vec![7; BLOCK_SIZE - HEADER_LEN - FRAGMENT_HEADER_LEN];
-    let out = frame_record(offset, &fits);
+    let out = frame_payload(offset, &fits);
     assert_eq!(check_framed(offset, &fits, &out), [(FULL, fits.len())]);
     assert_eq!(HEADER_LEN + out.len(), BLOCK_SIZE);
 
     // The next record starts the next block, with no trailer.
-    let out = frame_record(BLOCK_SIZE as u64, b"next");
+    let out = frame_payload(BLOCK_SIZE as u64, b"next");
     assert_eq!(check_framed(BLOCK_SIZE as u64, b"next", &out), [(FULL, 4)]);
     assert_eq!(out.len(), FRAGMENT_HEADER_LEN + 4);
 
     // One byte more, and the record spills into the next block.
     let spills = vec![7; fits.len() + 1];
-    let out = frame_record(offset, &spills);
+    let out = frame_payload(offset, &spills);
     assert_eq!(
         check_framed(offset, &spills, &out),
         [(FIRST, fits.len()), (LAST, 1)]
@@ -591,7 +591,7 @@ fn r6_every_offset_and_size() {
                     check_framed(
                         offset,
                         &record[..size],
-                        &frame_record(offset, &record[..size]),
+                        &frame_payload(offset, &record[..size]),
                     );
                 }
             }
