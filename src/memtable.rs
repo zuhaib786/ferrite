@@ -8,11 +8,26 @@ pub enum Entry {
     Value { sequence: u64, value: Vec<u8> },
     Tombstone { sequence: u64 },
 }
+impl Entry {
+    pub fn size(&self) -> usize {
+        match self {
+            Entry::Tombstone { .. } => 0,
+            Entry::Value { value, .. } => value.len(),
+        }
+    }
+    pub fn sequence(&self) -> u64 {
+        match self {
+            Entry::Tombstone { sequence } => *sequence,
+            Entry::Value { sequence, .. } => *sequence,
+        }
+    }
+}
 
 /// The newest entry for each key the log has touched, in key order: a cache of the log.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Memtable {
     table: BTreeMap<Vec<u8>, Entry>,
+    size: usize,
 }
 
 impl Memtable {
@@ -28,7 +43,11 @@ impl Memtable {
             Op::Put { key, value } => (key, Entry::Value { sequence, value }),
             Op::Delete { key } => (key, Entry::Tombstone { sequence }),
         };
-        self.table.insert(key, entry);
+        let key_len = key.len();
+        self.size += entry.size() + key_len;
+        if let Some(old) = self.table.insert(key, entry) {
+            self.size -= key_len + old.size();
+        }
     }
 
     pub fn get(&self, key: &[u8]) -> Option<&Entry> {
@@ -47,5 +66,11 @@ impl Memtable {
         self.table
             .iter()
             .map(|(key, entry)| (key.as_slice(), entry))
+    }
+    pub fn size(&self) -> usize {
+        self.size
+    }
+    pub fn is_empty(&self) -> bool {
+        self.table.is_empty()
     }
 }

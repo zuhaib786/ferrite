@@ -21,8 +21,9 @@ use ferrite::{Engine, MAX_KEY_LEN, RealStorage};
 // ---------------------------------------------------------------------------
 // Helpers
 
-/// The log's file name.
-const WAL: &str = "WAL";
+/// The log's file name: the first WAL generation (C3-3). Nothing here fills a memtable, so
+/// it stays the only one.
+const WAL: &str = "000001.wal";
 
 /// The REPL, built by Cargo from `src/main.rs`.
 const BIN: &str = env!("CARGO_BIN_EXE_ferrite");

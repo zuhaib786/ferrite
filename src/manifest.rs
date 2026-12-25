@@ -189,18 +189,17 @@ impl FileSet {
         }
         self.check_overlap()
     }
+    /// Sorted by `min_sequence`, each range must end before the next one starts. The sort is
+    /// needed: `tables` is in number order, and numbers don't follow sequences (a compaction's
+    /// output takes the next number but holds the oldest sequences).
     fn check_overlap(&self) -> Result<(), Error> {
-        let mut range: Vec<(u64, u64)> = Vec::with_capacity(self.tables.len());
-        for table_info in self.tables.values() {
-            range.push((table_info.min_sequence, table_info.max_sequence));
-        }
-        range.sort_by(|(a, b), (c, d)| b.cmp(d).then_with(|| c.cmp(a)));
-        let mut last_b: Option<u64> = None;
-        for (a, b) in range {
-            if last_b.is_some_and(|x| a <= x) {
-                return Err(Error::Corruption("ranges overlap between tables"));
-            }
-            last_b = Some(b)
+        let mut ranges: Vec<TableInfo> = self.tables.values().copied().collect();
+        ranges.sort_by_key(|r| r.min_sequence);
+        if ranges
+            .windows(2)
+            .any(|w| w[0].max_sequence >= w[1].min_sequence)
+        {
+            return Err(Error::Corruption("ranges overlap between tables"));
         }
         Ok(())
     }

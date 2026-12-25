@@ -1,0 +1,14 @@
+const DEFAULT_MEMTABLE_LIMIT: usize = 4 * 1024 * 1024; // 4 MIB
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Options {
+    pub memtable_limit: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            memtable_limit: DEFAULT_MEMTABLE_LIMIT,
+        }
+    }
+}

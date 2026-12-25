@@ -6,6 +6,7 @@
 
 mod engine;
 mod error;
+mod options;
 mod storage;
 
 #[doc(hidden)]
@@ -27,5 +28,6 @@ pub mod wal;
 
 pub use engine::Engine;
 pub use error::{Error, HeaderError};
+pub use options::Options;
 pub use record::{MAX_KEY_LEN, MAX_VALUE_LEN};
 pub use storage::{RealStorage, Storage};

@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferrite::header::HEADER_LEN;
 use ferrite::log::fragment::frame_payload;
+use ferrite::manifest::Change::{AddWal, NextFileNumber};
+use ferrite::manifest::{Edit, Manifest};
 use ferrite::memtable::{Entry, Memtable};
 use ferrite::record::{Op, Record};
 use ferrite::wal::Wal;
@@ -21,7 +23,9 @@ use ferrite::{Engine, Error, MAX_KEY_LEN, MAX_VALUE_LEN, RealStorage, Storage};
 // Helpers
 
 /// The log's file name.
-const WAL: &str = "WAL";
+/// The first WAL generation (C3-3), and the manifest that names it.
+const WAL: &str = "000001.wal";
+const MANIFEST: &str = "MANIFEST";
 
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
@@ -50,9 +54,22 @@ impl TempDir {
         fs::read(self.path().join(WAL)).unwrap()
     }
 
-    /// Replaces the WAL file with `bytes`: a log built by hand.
+    /// Replaces the WAL file with `bytes`: a log built by hand. Since C3-3, a database is its
+    /// manifest, so this writes one naming the WAL if there isn't one.
     fn write(&self, bytes: &[u8]) {
         fs::write(self.path().join(WAL), bytes).unwrap();
+        self.ensure_manifest();
+    }
+
+    /// Writes a manifest naming WAL 1, as a new database's, unless there's one already (C3-3).
+    fn ensure_manifest(&self) {
+        if !self.path().join(MANIFEST).exists() {
+            let mut storage = self.storage();
+            let mut manifest = Manifest::create(&mut storage, MANIFEST).unwrap();
+            manifest
+                .append(&mut storage, &Edit(vec![NextFileNumber(2), AddWal(1)]))
+                .unwrap();
+        }
     }
 
     /// The records in the WAL, read with C1-3's `Wal::open`. Only call it with no engine open.

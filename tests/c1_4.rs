@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use ferrite::header::HEADER_LEN;
 use ferrite::log::fragment::frame_payload;
+use ferrite::manifest::Change::{AddWal, NextFileNumber};
+use ferrite::manifest::{Edit, Manifest};
 use ferrite::record::{Op, Record};
 use ferrite::wal::Wal;
 use ferrite::{Engine, Error, HeaderError, MAX_KEY_LEN, MAX_VALUE_LEN, RealStorage, Storage};
@@ -24,8 +26,9 @@ use ferrite::{Engine, Error, HeaderError, MAX_KEY_LEN, MAX_VALUE_LEN, RealStorag
 // ---------------------------------------------------------------------------
 // Helpers
 
-/// The log's file name, and the lock's.
-const WAL: &str = "WAL";
+/// The log's file name (the first WAL generation, since C3-3), the manifest's, and the lock's.
+const WAL: &str = "000001.wal";
+const MANIFEST: &str = "MANIFEST";
 const LOCK: &str = "LOCK";
 
 /// The REPL, built by Cargo from `src/main.rs`.
@@ -71,9 +74,22 @@ impl TempDir {
         fs::read(self.path().join(WAL)).unwrap()
     }
 
-    /// Replaces the WAL file with `bytes`: a crash state, built by hand.
+    /// Replaces the WAL file with `bytes`: a crash state, built by hand. Since C3-3, a
+    /// database is its manifest, so this writes one naming the WAL if there isn't one.
     fn write(&self, bytes: &[u8]) {
         fs::write(self.path().join(WAL), bytes).unwrap();
+        self.ensure_manifest();
+    }
+
+    /// Writes a manifest naming WAL 1, as a new database's, unless there's one already (C3-3).
+    fn ensure_manifest(&self) {
+        if !self.path().join(MANIFEST).exists() {
+            let mut storage = self.storage();
+            let mut manifest = Manifest::create(&mut storage, MANIFEST).unwrap();
+            manifest
+                .append(&mut storage, &Edit(vec![NextFileNumber(2), AddWal(1)]))
+                .unwrap();
+        }
     }
 
     /// The records in the WAL, read with C1-3's `Wal::open`.
@@ -357,7 +373,7 @@ fn r1_dropping_the_engine_releases_the_lock_too() {
 fn r2_open_creates_a_missing_wal() {
     let dir = TempDir::new();
     open(&dir).close().unwrap();
-    assert_eq!(dir.files(), [LOCK, WAL]);
+    assert_eq!(dir.files(), [WAL, LOCK, MANIFEST]);
     assert_eq!(dir.bytes(), wal_header());
 }
 
@@ -374,9 +390,11 @@ fn r2_open_keeps_an_existing_wal() {
 fn r2_a_torn_header_is_replaced() {
     // A crash during `create` can leave fewer than 6 bytes. No record can be behind them:
     // `create` syncs the header before it returns, and nothing is appended before that.
+    // Since C3-3 this can only be the first WAL of a database whose creation crashed, before
+    // its manifest was renamed into place: so there's no manifest here.
     for start in [&b""[..], b"F", b"FWA", b"FWAL", b"FWAL\x01"] {
         let dir = TempDir::new();
-        dir.write(start);
+        fs::write(dir.path().join(WAL), start).unwrap();
         let mut engine = open(&dir);
         assert_eq!(
             dir.bytes(),

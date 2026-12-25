@@ -1,55 +1,104 @@
-use std::io;
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
-use crate::error::{Error, HeaderError};
+use crate::error::Error;
+use crate::header::HEADER_LEN;
+use crate::manifest::{Change, Edit, Manifest, TableInfo};
 use crate::memtable::{Entry, Memtable};
+use crate::options::Options;
 use crate::record::{Op, Record};
 use crate::storage::Storage;
+use crate::table::{Table, write_table};
 use crate::wal::Wal;
 
-const WAL: &str = "WAL";
+const MANIFEST_TMP: &str = "MANIFEST.tmp";
+const MANIFEST: &str = "MANIFEST";
 
 pub struct Engine<S: Storage> {
     storage: S,
+    manifest: Manifest<S>,
     wal: Wal<S>,
     memtable: Memtable,
-    /// The sequence number of the last record in the log, or 0 if it has none.
+    /// The sequence number of the last write, or 0 if there has been none. The log can be empty
+    /// while this isn't 0: a flush starts a new one.
     last_sequence: u64,
+    options: Options,
+    tables: Vec<(TableInfo, Table<S>)>,
+    poisoned: bool,
 }
 
 impl<S: Storage> Engine<S> {
-    pub fn open(mut storage: S) -> Result<Engine<S>, Error> {
+    pub fn open(storage: S) -> Result<Engine<S>, Error> {
+        Self::open_with(storage, Options::default())
+    }
+
+    pub fn open_with(mut storage: S, options: Options) -> Result<Engine<S>, Error> {
         storage.lock()?;
-        let (wal, last_sequence, memtable) = match Wal::open(&mut storage, WAL) {
-            Ok((wal, records)) => (
-                wal,
-                records.last().map_or(0, |record| record.sequence),
-                Memtable::from_records(records),
-            ),
-            Err(Error::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
-                let wal = Wal::create(&mut storage, WAL)?;
-                (wal, 0, Memtable::new())
-            }
-            Err(Error::Header(HeaderError::Truncated)) => {
-                storage.remove(WAL)?;
-                let wal = Wal::create(&mut storage, WAL)?;
-                (wal, 0, Memtable::new())
-            }
-            Err(e) => return Err(e),
+        let mut files = storage.list()?;
+        if !files.iter().any(|file| file == MANIFEST) {
+            Self::create(&mut storage, &files)?;
+            // The old listing may name debris that `create` removed.
+            files = storage.list()?;
+        }
+        // Load the manifest file
+        let manifest = Manifest::open(&mut storage, MANIFEST)?;
+        // Load the tables and sort them.
+        let mut tables = vec![];
+        for (table_num, table_info) in &manifest.state().tables {
+            tables.push((
+                *table_info,
+                Table::open(&mut storage, &table_name(*table_num))?,
+            ));
+        }
+        tables.sort_by_key(|(info, _)| Reverse(info.max_sequence));
+
+        let wals = &manifest.state().wals;
+        // assert only one active wal
+        if wals.len() != 1 {
+            return Err(Error::Corruption("Number of active wals != 1"));
+        }
+        let Some(wal_num) = wals.iter().next() else {
+            unreachable!("already checked that wals.len == 1");
         };
+        // Load the wal
+        let (wal, records) = Wal::open(&mut storage, &wal_name(*wal_num))?;
+        let last_sequence = u64::max(
+            manifest.state().last_sequence,
+            records.last().map_or(0, |record| record.sequence),
+        );
+        let memtable = Memtable::from_records(records);
+        // clear the files the manifest does not name
+        clear_files(&mut storage, &manifest, &files)?;
 
         Ok(Self {
             storage,
+            manifest,
             wal,
             last_sequence,
             memtable,
+            options,
+            tables,
+            poisoned: false,
         })
     }
 
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
         Ok(match self.memtable.get(key) {
             Some(Entry::Value { value, .. }) => Some(value.clone()),
-            Some(Entry::Tombstone { .. }) | None => None,
+            Some(Entry::Tombstone { .. }) => None,
+            None => return self.search_in_tables(key),
         })
+    }
+
+    fn search_in_tables(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        for (_, table) in &self.tables {
+            match table.get(&self.storage, key)? {
+                None => continue,
+                Some(Entry::Value { value, .. }) => return Ok(Some(value)),
+                Some(Entry::Tombstone { .. }) => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Error> {
@@ -69,16 +118,167 @@ impl<S: Storage> Engine<S> {
         Ok(())
     }
 
-    /// Appends `op` as the next record, then applies it to the memtable. Nothing after the
-    /// append can fail.
+    /// Flushes the memtable if it's full, appends `op` as the next record, then applies it to
+    /// the memtable. Nothing after the append can fail.
     fn write(&mut self, op: Op) -> Result<(), Error> {
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
         let record = Record {
             sequence: self.last_sequence + 1,
             op,
         };
-        self.wal.append(&mut self.storage, &record)?;
+        // Refuses an oversized key or value here, before the flush, and before `append` could
+        // return the same error and poison the engine.
+        record.encode()?;
+        if !self.memtable.is_empty() && self.memtable.size() >= self.options.memtable_limit {
+            self.flush().inspect_err(|_| self.poisoned = true)?;
+        }
+        self.wal
+            .append(&mut self.storage, &record)
+            .inspect_err(|_| self.poisoned = true)?;
         self.last_sequence = record.sequence;
         self.memtable.apply(record);
         Ok(())
     }
+    fn flush(&mut self) -> Result<(), Error> {
+        let storage = &mut self.storage;
+        let n = self.manifest.state().next_file_number;
+        // Step 1: Create the wal
+        let wal = Wal::create(storage, &wal_name(n))?;
+        // Step 2: Write the table
+        let table_file = table_name(n + 1);
+        write_table(storage, &table_file, self.memtable.iter())?;
+        storage.sync_dir()?;
+        // Step 3: Table::open: Surface the open errors before any changes to manifest are made
+        let table = Table::open(storage, &table_file)?;
+        // Step 4: Commit: [NextFileNumber(n + 2), AddWal(n), RemoveWal(old), AddTable(n + 1, range), LastSequence(last)]
+        let Some(old) = self.manifest.state().wals.last().cloned() else {
+            unreachable!("Exactly one wal in manifest");
+        };
+        let min_sequence = self
+            .memtable
+            .iter()
+            .map(|(_, entry)| entry.sequence())
+            .min()
+            .expect("Empty memtable cannot be flushed");
+        let max_sequence: u64 = self.last_sequence;
+        let range = TableInfo {
+            min_sequence,
+            max_sequence,
+        };
+        self.manifest
+            .append(
+                storage,
+                &Edit(vec![
+                    Change::NextFileNumber(n + 2),
+                    Change::AddWal(n),
+                    Change::RemoveWal(old),
+                    Change::AddTable(n + 1, range),
+                    Change::LastSequence(self.last_sequence),
+                ]),
+            )
+            .map_err(unknown_as_io)?;
+        // Step 5: Remove the wal and sync_dir. Ignore the results of boths operations
+        let _ = storage.remove(&wal_name(old));
+        let _ = storage.sync_dir();
+        // Step 6: Set the new wal and empty memtable and insert table at the head
+        self.wal = wal;
+        self.memtable = Memtable::new();
+        self.tables.insert(0, (range, table));
+        Ok(())
+    }
+    fn create(storage: &mut S, files: &[String]) -> Result<(), Error> {
+        let first_wal = wal_name(1);
+        let mut files_to_remove = vec![];
+        for file in files {
+            if is_ferrite_file(file) {
+                if file != MANIFEST_TMP && *file != first_wal {
+                    return Err(Error::Corruption("ferrite files without a manifest"));
+                }
+                if *file == first_wal {
+                    let wal = storage.open(file)?;
+                    if storage.size(&wal)? > HEADER_LEN as u64 {
+                        return Err(Error::Corruption("ferrite files without a manifest"));
+                    }
+                }
+                files_to_remove.push(file);
+            }
+        }
+        for file in files_to_remove {
+            storage.remove(file)?;
+        }
+        // wal create
+        Wal::create(storage, &first_wal)?;
+        let mut manifest = Manifest::create(storage, MANIFEST_TMP)?;
+        manifest
+            .append(
+                storage,
+                &Edit(vec![Change::NextFileNumber(2), Change::AddWal(1)]),
+            )
+            .map_err(unknown_as_io)?;
+        storage.rename(MANIFEST_TMP, MANIFEST)?;
+        storage.sync_dir()?;
+        Ok(())
+    }
+}
+
+/// The one place a WAL's file name is made.
+fn wal_name(number: u64) -> String {
+    format!("{number:06}.wal")
+}
+
+/// The one place a table's file name is made.
+fn table_name(number: u64) -> String {
+    format!("{number:06}.sst")
+}
+
+/// Whether `name` is one ferrite makes that can be left over: a WAL, a table, or a manifest
+/// being created.
+fn is_ferrite_file(name: &str) -> bool {
+    name == MANIFEST_TMP
+        || is_numbered(name, ".wal", wal_name)
+        || is_numbered(name, ".sst", table_name)
+}
+
+/// Whether `name` is exactly what `name_of` makes for the number it parses to. The comparison
+/// rejects `7.wal` and `+00007.wal`, which parse to 7 too.
+fn is_numbered(name: &str, suffix: &str, name_of: fn(u64) -> String) -> bool {
+    name.strip_suffix(suffix)
+        .and_then(|stem| stem.parse().ok())
+        .is_some_and(|number| name == name_of(number))
+}
+
+/// A failed manifest append leaves the edit's outcome unknown, but not the caller's: no write
+/// was made, and no database was opened. So the caller gets `Io`.
+fn unknown_as_io(error: Error) -> Error {
+    match error {
+        Error::OutcomeUnknown(e) => Error::Io(e),
+        e => e,
+    }
+}
+
+fn clear_files<S: Storage>(
+    storage: &mut S,
+    manifest: &Manifest<S>,
+    files: &[String],
+) -> Result<(), Error> {
+    let mut manifest_files = BTreeSet::<String>::new();
+    for num in &manifest.state().wals {
+        manifest_files.insert(wal_name(*num));
+    }
+    for num in manifest.state().tables.keys() {
+        manifest_files.insert(table_name(*num));
+    }
+    let mut removed = false;
+    for file in files {
+        if is_ferrite_file(file) && !manifest_files.contains(file) {
+            removed = true;
+            storage.remove(file)?;
+        }
+    }
+    if removed {
+        storage.sync_dir()?;
+    }
+    Ok(())
 }
