@@ -112,3 +112,10 @@ impl Storage for RealStorage {
         Ok(())
     }
 }
+impl Drop for RealStorage {
+    fn drop(&mut self) {
+        if let Some(lock_file) = self.lock.take() {
+            _ = lock_file.unlock();
+        }
+    }
+}

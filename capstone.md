@@ -2,7 +2,7 @@
 
 This file is the whole plan: the contract, the design rules, and the sprints. It merges the two Zig-era files from `lzig` (`objective.md`, the spec, and `capstone.md`, the roadmap) into one source of truth. If the code and this file disagree, fix one of them in the same commit.
 
-**Status (2026-12-25):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2 is done: C2-1 (steps 1–5) and C2-2 (the demo). C3-1 is done: the SSTable format (step 1, [exercises/c3-1.md](exercises/c3-1.md)). C3-2 is done: the manifest and the shared `log/` module (step 4, [exercises/c3-2.md](exercises/c3-2.md)). C3-3 is done: flush, WAL generations and the read path (steps 2, 3, 5, 7 and 8, [exercises/c3-3.md](exercises/c3-3.md)). Next: C3-4, compaction and the demo (step 6).
+**Status (2026-12-25):** C1 is done: C1-1 (steps 1–2), C1-2 (steps 3–5), C1-3 (steps 6–7) and C1-4 (steps 8–9). C2 is done: C2-1 (steps 1–5) and C2-2 (the demo). C3-1 is done: the SSTable format (step 1, [exercises/c3-1.md](exercises/c3-1.md)). C3-2 is done: the manifest and the shared `log/` module (step 4, [exercises/c3-2.md](exercises/c3-2.md)). C3-3 is done: flush, WAL generations and the read path (steps 2, 3, 5, 7 and 8, [exercises/c3-3.md](exercises/c3-3.md)). C3-4 is done: compaction and the demo (step 6, [exercises/c3-4.md](exercises/c3-4.md)), so C3 is done. Next: C4, deterministic simulation testing.
 
 ## Resuming a session
 

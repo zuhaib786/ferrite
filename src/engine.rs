@@ -5,6 +5,7 @@ use crate::error::Error;
 use crate::header::HEADER_LEN;
 use crate::manifest::{Change, Edit, Manifest, TableInfo};
 use crate::memtable::{Entry, Memtable};
+use crate::merge::merge;
 use crate::options::Options;
 use crate::record::{Op, Record};
 use crate::storage::Storage;
@@ -101,6 +102,68 @@ impl<S: Storage> Engine<S> {
         Ok(None)
     }
 
+    pub fn compact(&mut self) -> Result<(), Error> {
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
+        self.merge_tables().inspect_err(|_| self.poisoned = true)
+    }
+    fn merge_tables(&mut self) -> Result<(), Error> {
+        let n = self.manifest.state().next_file_number;
+        let (Some((newest, _)), Some((oldest, _))) = (self.tables.first(), self.tables.last())
+        else {
+            return Ok(()); // no tables, nothing to compact
+        };
+        let range = TableInfo {
+            min_sequence: oldest.min_sequence,
+            max_sequence: newest.max_sequence,
+        };
+        // Merge every table
+        let old: Vec<u64> = self.manifest.state().tables.keys().copied().collect();
+        let sources: Vec<_> = self
+            .tables
+            .iter()
+            .map(|(_, table)| table.iter(&self.storage))
+            .collect();
+        // A tombstone may be dropped only when the compaction includes every older table that
+        // could hold its key: otherwise the older value comes back. This one includes every
+        // table, so all of them can go. A partial compaction couldn't do this.
+        let entries = merge(sources)
+            .filter(|entry| match entry {
+                Err(_) => true,
+                Ok((_, entry)) => {
+                    matches!(entry, Entry::Value { .. })
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut tables = Vec::new();
+        let mut changes = vec![];
+        if !entries.is_empty() {
+            let name = table_name(n);
+            // write table
+            write_table(
+                &mut self.storage,
+                &name,
+                entries.iter().map(|(key, entry)| (key.as_slice(), entry)),
+            )?;
+            self.storage.sync_dir()?;
+            // open the table
+            tables.push((range, Table::open(&mut self.storage, &name)?));
+            changes = vec![Change::NextFileNumber(n + 1), Change::AddTable(n, range)]
+        }
+        // Create the list of changes to be appended to the manifest
+        changes.append(&mut old.iter().map(|n| Change::RemoveTable(*n)).collect());
+        // append to manifest
+        self.manifest
+            .append(&mut self.storage, &Edit(changes))
+            .map_err(unknown_as_io)?;
+        for n in old {
+            _ = self.storage.remove(&table_name(n));
+        }
+        _ = self.storage.sync_dir();
+        self.tables = tables;
+        Ok(())
+    }
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Error> {
         self.write(Op::Put {
             key: key.to_vec(),
@@ -118,8 +181,9 @@ impl<S: Storage> Engine<S> {
         Ok(())
     }
 
-    /// Flushes the memtable if it's full, appends `op` as the next record, then applies it to
-    /// the memtable. Nothing after the append can fail.
+    /// Flushes the memtable if it's full, and compacts if that flush left enough tables. Then
+    /// appends `op` as the next record, and applies it to the memtable. Nothing after the append
+    /// can fail.
     fn write(&mut self, op: Op) -> Result<(), Error> {
         if self.poisoned {
             return Err(Error::Poisoned);
@@ -133,6 +197,9 @@ impl<S: Storage> Engine<S> {
         record.encode()?;
         if !self.memtable.is_empty() && self.memtable.size() >= self.options.memtable_limit {
             self.flush().inspect_err(|_| self.poisoned = true)?;
+            if self.tables.len() >= self.options.compact_at {
+                self.compact()?;
+            }
         }
         self.wal
             .append(&mut self.storage, &record)

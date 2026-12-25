@@ -20,6 +20,8 @@ pub mod manifest;
 #[doc(hidden)]
 pub mod memtable;
 #[doc(hidden)]
+pub mod merge;
+#[doc(hidden)]
 pub mod record;
 #[doc(hidden)]
 pub mod table;

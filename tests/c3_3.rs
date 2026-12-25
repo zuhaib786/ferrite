@@ -39,7 +39,10 @@ fn sst(n: u64) -> String {
 }
 
 fn limit(memtable_limit: usize) -> Options {
-    Options { memtable_limit }
+    Options {
+        memtable_limit,
+        compact_at: usize::MAX, // C3-4's compaction stays out of these tests
+    }
 }
 
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);

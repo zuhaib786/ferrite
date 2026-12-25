@@ -44,8 +44,12 @@ fn main() -> ExitCode {
                 Ok(()) => println!("ok"),
                 Err(e) => println!("error: {e}"),
             },
+            ["compact"] => match engine.compact() {
+                Ok(()) => println!("ok"),
+                Err(e) => println!("error: {e}"),
+            },
             _ => println!(
-                "error: unknown command (expected `put <key> <value>`, `get <key>`, `del <key>` or `quit`)"
+                "error: unknown command (expected `put <key> <value>`, `get <key>`, `del <key>`, `compact` or `quit`)"
             ),
         }
     }

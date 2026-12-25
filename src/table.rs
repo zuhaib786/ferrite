@@ -90,22 +90,7 @@ fn encode_entry(out: &mut Vec<u8>, key: &[u8], entry: &Entry) {
 fn scan_block(mut block: &[u8], key: &[u8]) -> Result<Option<Entry>, Error> {
     while !block.is_empty() {
         // The header's key_len (bytes 9..13) and value_len (13..17) say where the entry ends.
-        let (header, _) = block
-            .split_first_chunk::<RECORD_HEADER_LEN>()
-            .ok_or(Error::Corruption("an entry cut short in its header"))?;
-        let key_len = u32::from_le_bytes([header[9], header[10], header[11], header[12]]);
-        let value_len = u32::from_le_bytes([header[13], header[14], header[15], header[16]]);
-        let entry_len = RECORD_HEADER_LEN + key_len as usize + value_len as usize;
-        let (bytes, rest) = block
-            .split_at_checked(entry_len)
-            .ok_or(Error::Corruption("an entry runs past its block"))?;
-        block = rest;
-
-        let Record { sequence, op } = Record::decode(bytes)?;
-        let (entry_key, entry) = match op {
-            Op::Put { key, value } => (key, Entry::Value { sequence, value }),
-            Op::Delete { key } => (key, Entry::Tombstone { sequence }),
-        };
+        let (entry_key, entry) = take_entry(&mut block)?;
         match entry_key.as_slice().cmp(key) {
             Ordering::Less => {}
             Ordering::Equal => return Ok(Some(entry)),
@@ -115,6 +100,25 @@ fn scan_block(mut block: &[u8], key: &[u8]) -> Result<Option<Entry>, Error> {
     Ok(None)
 }
 
+fn take_entry(block: &mut &[u8]) -> Result<(Vec<u8>, Entry), Error> {
+    let (header, _) = block
+        .split_first_chunk::<RECORD_HEADER_LEN>()
+        .ok_or(Error::Corruption("an entry cut short in its header"))?;
+    let key_len = u32::from_le_bytes([header[9], header[10], header[11], header[12]]);
+    let value_len = u32::from_le_bytes([header[13], header[14], header[15], header[16]]);
+    let entry_len = RECORD_HEADER_LEN + key_len as usize + value_len as usize;
+    let (bytes, rest) = block
+        .split_at_checked(entry_len)
+        .ok_or(Error::Corruption("an entry runs past its block"))?;
+    *block = rest;
+
+    let Record { sequence, op } = Record::decode(bytes)?;
+    let (entry_key, entry) = match op {
+        Op::Put { key, value } => (key, Entry::Value { sequence, value }),
+        Op::Delete { key } => (key, Entry::Tombstone { sequence }),
+    };
+    Ok((entry_key, entry))
+}
 /// The footer's fields, as they are on disk.
 struct Footer {
     index_offset: u64,
@@ -281,5 +285,87 @@ impl<S: Storage> Table<S> {
             return Err(Error::Corruption("the index entries dont tile"));
         }
         Ok(index)
+    }
+    pub fn iter<'a>(
+        &'a self,
+        storage: &'a S,
+    ) -> impl Iterator<Item = Result<(Vec<u8>, Entry), Error>> + 'a {
+        TableIterator::<'a, S> {
+            storage,
+            table: self,
+            decoded_entries: Vec::new().into_iter(),
+            next_block_num: 0,
+            last_key: None,
+            failed: false,
+        }
+    }
+}
+
+struct TableIterator<'a, S: Storage> {
+    storage: &'a S,
+    table: &'a Table<S>,
+    decoded_entries: std::vec::IntoIter<(Vec<u8>, Entry)>,
+    next_block_num: usize,
+    last_key: Option<Vec<u8>>,
+    failed: bool,
+}
+impl<'a, S: Storage> Iterator for TableIterator<'a, S> {
+    type Item = Result<(Vec<u8>, Entry), Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
+        if let Some(entry) = self.decoded_entries.next() {
+            return Some(Ok(entry));
+        }
+        if self.next_block_num == self.table.index.len() {
+            return None;
+        }
+        if let Err(e) = self.read_next_block() {
+            self.failed = true;
+            return Some(Err(e));
+        }
+        self.next()
+    }
+}
+impl<'a, S: Storage> TableIterator<'a, S> {
+    fn read_next_block(&mut self) -> Result<(), Error> {
+        let Some(index_entry) = self.table.index.get(self.next_block_num) else {
+            //unreachable
+            return Ok(());
+        };
+        let mut buffer = vec![0u8; index_entry.len as usize];
+        self.next_block_num += 1;
+        if self
+            .last_key
+            .as_ref()
+            .is_some_and(|last_key| last_key >= &index_entry.last_key)
+        {
+            return Err(Error::Corruption(
+                "index entry last keys not in sorted order",
+            ));
+        }
+        if let Err(e) = self
+            .storage
+            .read_at(&self.table.file, index_entry.offset, &mut buffer)
+        {
+            return Err(Error::Io(e));
+        }
+        let mut block = buffer.as_slice();
+        let mut entries = Vec::new();
+        while !block.is_empty() {
+            let (key, entry) = take_entry(&mut block)?;
+            if self.last_key.as_ref().is_some_and(|last| *last >= key) {
+                return Err(Error::Corruption("a tables keys dont strictly increase"));
+            }
+            self.last_key = Some(key.clone());
+            entries.push((key, entry));
+        }
+        if self.last_key.as_ref() != Some(&index_entry.last_key) {
+            return Err(Error::Corruption("a block does not end with its last_key"));
+        }
+        self.decoded_entries = entries.into_iter();
+        Ok(())
     }
 }
