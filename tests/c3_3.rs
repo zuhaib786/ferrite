@@ -662,15 +662,14 @@ fn r2_orphans_are_removed_once_everything_has_opened() {
     );
     assert_eq!(log.last().map(String::as_str), Some("sync_dir"), "{log:#?}");
 
-    // With nothing to remove, open removes nothing and has no reason to sync the directory.
+    // With nothing to remove, open removes nothing. It still syncs the directory: whoever created
+    // the database may have died before syncing the rename that commits it. This test used to
+    // demand the opposite, and the simulator found out why that's wrong (C4-2).
     let (engine, calls) = dir.open_logged(LIMIT);
     drop(engine);
     let log = calls.take();
-    assert!(
-        !log.iter()
-            .any(|c| c.starts_with("remove ") || c == "sync_dir"),
-        "{log:#?}"
-    );
+    assert!(!log.iter().any(|c| c.starts_with("remove ")), "{log:#?}");
+    assert_eq!(log.last().map(String::as_str), Some("sync_dir"), "{log:#?}");
 }
 
 #[test]

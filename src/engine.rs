@@ -68,7 +68,7 @@ impl<S: Storage> Engine<S> {
             records.last().map_or(0, |record| record.sequence),
         );
         let memtable = Memtable::from_records(records);
-        // clear the files the manifest does not name
+        // clear the files the manifest does not name, and make the names durable
         clear_files(&mut storage, &manifest, &files)?;
 
         Ok(Self {
@@ -337,15 +337,15 @@ fn clear_files<S: Storage>(
     for num in manifest.state().tables.keys() {
         manifest_files.insert(table_name(*num));
     }
-    let mut removed = false;
     for file in files {
         if is_ferrite_file(file) && !manifest_files.contains(file) {
-            removed = true;
             storage.remove(file)?;
         }
     }
-    if removed {
-        storage.sync_dir()?;
-    }
+    // Even if nothing was removed. The process that created this database may have died between the
+    // rename that commits it and the sync that makes the rename durable. This open found the manifest
+    // all the same, and is about to acknowledge writes to a log that only the manifest names.
+    // Found by the simulator (exercises/c4-2.md): the sync used to depend on having removed something.
+    storage.sync_dir()?;
     Ok(())
 }
