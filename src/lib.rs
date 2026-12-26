@@ -24,6 +24,8 @@ pub mod merge;
 #[doc(hidden)]
 pub mod record;
 #[doc(hidden)]
+pub mod rng;
+#[doc(hidden)]
 pub mod table;
 #[doc(hidden)]
 pub mod wal;
@@ -32,4 +34,4 @@ pub use engine::Engine;
 pub use error::{Error, HeaderError};
 pub use options::Options;
 pub use record::{MAX_KEY_LEN, MAX_VALUE_LEN};
-pub use storage::{RealStorage, Storage};
+pub use storage::{RealStorage, SimulatedDisk, SimulatedStorage, Storage};

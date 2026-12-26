@@ -3,8 +3,10 @@
 use std::io;
 
 mod real;
+mod simulated_storage;
 
 pub use real::RealStorage;
+pub use simulated_storage::{SimulatedDisk, SimulatedStorage};
 
 pub trait Storage {
     type File;
