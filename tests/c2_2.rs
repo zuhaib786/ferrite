@@ -438,7 +438,11 @@ fn r2_kill_9_keeps_every_acknowledged_put_and_delete() {
             })
         };
         if state(&model) {
-            // The in-flight write didn't make it, or there was none.
+            // The in-flight write didn't make it, or there was none, or it changed nothing a read
+            // can see: deleting a key that isn't there. Only the log can tell.
+            if dir.records().len() > ops.len() {
+                ops.extend(in_flight);
+            }
         } else if in_flight.is_some() && state(&with_it) {
             model = with_it;
             ops.extend(in_flight);
